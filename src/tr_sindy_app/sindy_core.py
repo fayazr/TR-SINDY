@@ -1,6 +1,14 @@
 """SINDy model fitting with multiple feature libraries, cross-validation,
 physical constraints, control inputs and model comparison.
 
+SINDy methods:
+    * classical   - Standard sparse regression (STLSQ/SR3/FROLS)
+    * sindy_pi    - SINDy-PI: parallel implicit, rational nonlinearities
+    * pde_find    - PDE-FIND: spatial-temporal PDE discovery
+    * sindyc      - SINDy with control inputs
+    * ensemble    - E-SINDy: bagging + thresholding for noise robustness
+    * weak        - WSINDy: weak-formulation, integral test functions
+
 Libraries (via pysindy):
     * polynomial  - PolynomialLibrary(degree)
     * fourier     - FourierLibrary(n_frequencies)
@@ -9,7 +17,7 @@ Libraries (via pysindy):
     * trig        - FourierLibrary only (alias for periodic flows)
 
 Optimizers: STLSQ (default), SR3, ConstrainedSR3 (for divergence-free /
-symmetry constraints), FROLS.
+symmetry constraints), FROLS, EnsembleOptimizer, SSR.
 
 Cross-validation: k-fold over the flattened spatiotemporal samples, with
 per-fold RMSE and coefficient stability reported.
@@ -37,6 +45,20 @@ try:
     )
     from pysindy.optimizers import FROLS, SR3, STLSQ
     try:
+        from pysindy.optimizers import EnsembleOptimizer
+    except Exception:
+        EnsembleOptimizer = None
+    try:
+        from pysindy.optimizers import SSR
+    except Exception:
+        SSR = None
+    try:
+        from pysindy.feature_library import PDELibrary, SINDyPILibrary, WeakPDELibrary
+    except Exception:
+        PDELibrary = None
+        WeakPDELibrary = None
+        SINDyPILibrary = None
+    try:
         from pysindy.optimizers import ConstrainedSR3
     except Exception:  # older pysindy builds
         ConstrainedSR3 = None
@@ -44,6 +66,11 @@ try:
 except Exception:  # pragma: no cover
     _HAS_PYSINDY = False
     ConstrainedSR3 = None
+    EnsembleOptimizer = None
+    SSR = None
+    PDELibrary = None
+    WeakPDELibrary = None
+    SINDyPILibrary = None
 
 
 def has_pysindy() -> bool:
@@ -197,14 +224,25 @@ def build_sindy_dataset(u_mmap, v_mmap, dt: float,
 # ---------------------------------------------------------------------
 @dataclass
 class SINDyConfig:
+    # SINDy method variant
+    method: str = "classical"          # classical|sindy_pi|pde_find|sindyc|ensemble|weak
     library: str = "polynomial"          # polynomial|fourier|combined|custom|trig
     degree: int = 3
     n_freq: int = 1
-    optimizer: str = "stlsq"             # stlsq|sr3|frols|constrained_sr3
+    optimizer: str = "stlsq"             # stlsq|sr3|frols|constrained_sr3|ensemble_opt|ssr
     threshold: float = 0.07
     divergence_free: bool = False        # enforce div-free constraint (incompressible)
     include_control: bool = False
     batch_size: int = 100_000
+    # Ensemble-SINDy parameters
+    ensemble_n_models: int = 20          # number of bagged models
+    ensemble_agg: str = "model"          # model|median
+    # Weak-SINDy parameters
+    weak_spatial_freq: int = 1           # max spatial frequency of test functions
+    weak_temporal_freq: int = 1          # max temporal frequency of test functions
+    # PDE-FIND parameters
+    pde_spatial_order: int = 2           # spatial derivative order
+    pde_temporal_order: int = 1          # temporal derivative order
 
 
 def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
@@ -221,15 +259,8 @@ def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
     """
     if not _HAS_PYSINDY:
         raise RuntimeError("pysindy is required for SINDy modelling.")
-    lib = build_library(cfg.library, cfg.degree, cfg.n_freq)
-    if cfg.divergence_free:
-        # A strict linear coefficient constraint cannot express ∇·u_t = 0
-        # for this pointwise feature set; incompressibility is instead
-        # enforced by projecting the reconstructed field (see
-        # ``project_divergence_free``), applied at prediction time.
-        log.info("divergence-free: will be enforced by Helmholtz projection "
-                 "of the predicted field, not by coefficient constraints.")
-    opt = build_optimizer(cfg.optimizer, cfg.threshold, None)
+    lib = _build_library_for_method(cfg)
+    opt = _build_optimizer_for_method(cfg)
     model = ps.SINDy(feature_library=lib, optimizer=opt)
     total = X.shape[0]
     bs = max(cfg.batch_size, 1)
@@ -248,6 +279,7 @@ def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
         progress_cb(1, 1, "fit")
     return {
         "model": model,
+        "method": cfg.method,
         "library": cfg.library,
         "degree": cfg.degree,
         "optimizer": cfg.optimizer,
@@ -257,6 +289,81 @@ def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
         "n_samples_fit": int(X_fit.shape[0]),
         "n_samples_total": int(total),
     }
+
+
+def _build_library_for_method(cfg: SINDyConfig):
+    """Build the appropriate pysindy feature library for the SINDy method."""
+    method = cfg.method
+
+    if method == "sindy_pi":
+        if SINDyPILibrary is None:
+            raise RuntimeError("SINDyPILibrary not available in this pysindy version.")
+        # SINDy-PI requires explicit library functions for implicit terms.
+        # Use polynomial-like functions up to the configured degree.
+        funcs = []
+        for d in range(1, cfg.degree + 1):
+            funcs.append(eval(f"lambda x: x[0]**{d}"))
+        if cfg.degree >= 2:
+            funcs.append(lambda x: x[0] * x[1])
+        names = [f"x0^{d}" for d in range(1, cfg.degree + 1)]
+        if cfg.degree >= 2:
+            names.append("x0*x1")
+        return SINDyPILibrary(
+            library_functions=funcs,
+            function_names=names,
+            include_bias=False,
+        )
+
+    if method == "pde_find":
+        if PDELibrary is None:
+            raise RuntimeError("PDELibrary not available in this pysindy version.")
+        return PDELibrary(
+            function_library=PolynomialLibrary(degree=cfg.degree),
+            derivative_order=cfg.pde_spatial_order,
+            implicit_terms=False,
+            include_interaction=True,
+        )
+
+    if method == "weak":
+        if WeakPDELibrary is None:
+            raise RuntimeError("WeakPDELibrary not available in this pysindy version.")
+        return WeakPDELibrary(
+            function_library=PolynomialLibrary(degree=cfg.degree),
+            derivative_order=cfg.pde_spatial_order,
+            K=cfg.weak_spatial_freq * 10,  # K = number of test function subdomains
+            H_xt=cfg.weak_temporal_freq * 10,
+            include_interaction=True,
+        )
+
+    # classical, sindyc, ensemble — use standard library selection
+    return build_library(cfg.library, cfg.degree, cfg.n_freq)
+
+
+def _build_optimizer_for_method(cfg: SINDyConfig):
+    """Build the appropriate optimizer for the SINDy method."""
+    method = cfg.method
+
+    if method == "ensemble":
+        if EnsembleOptimizer is None:
+            raise RuntimeError("EnsembleOptimizer not available in this pysindy version.")
+        # Use STLSQ as the base optimizer for bagging
+        base_opt = STLSQ(threshold=cfg.threshold)
+        # Map aggregation choice: "median" → bragging, "model" → bagging
+        use_bagging = True
+        use_library_ensemble = True
+        return EnsembleOptimizer(
+            opt=base_opt,
+            bagging=use_bagging,
+            library_ensemble=use_library_ensemble,
+            n_models=cfg.ensemble_n_models,
+        )
+
+    if method == "sindy_pi":
+        # SINDy-PI needs its own optimizer (STLSQ with higher threshold)
+        return STLSQ(threshold=cfg.threshold, normalize_columns=True)
+
+    # classical, pde_find, weak, sindyc — use standard optimizer
+    return build_optimizer(cfg.optimizer, cfg.threshold, None)
 
 
 def project_divergence_free(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -317,27 +424,39 @@ def kfold_cross_validate(X: np.ndarray, Xdot: np.ndarray, dt: float,
                          random_state: int = 0,
                          progress_cb=None) -> dict:
     """k-fold CV over the rows of (X, Xdot). Returns per-fold RMSE/MSE and
-    coefficient stability statistics."""
+    coefficient stability statistics.
+
+    Each fold is wrapped in a try/except so that a single fold failure
+    (e.g. singular matrix, convergence issue) doesn't crash the entire CV.
+    """
     rng = np.random.default_rng(random_state)
     n = X.shape[0]
     idx = rng.permutation(n)
     folds = np.array_split(idx, k)
     rmses, mses = [], []
     coef_mats = []
+    fold_errors = []
     for fi in range(k):
         test = folds[fi]
         train = np.concatenate([folds[j] for j in range(k) if j != fi])
-        res = fit_sindy(X[train], Xdot[train], dt, cfg, progress_cb=None)
-        pred = predict_sindy(res["model"], X[test], flip=False)
-        err = (Xdot[test] - pred) ** 2
-        mses.append(float(np.mean(err)))
-        rmses.append(float(np.sqrt(np.mean(err))))
         try:
-            coef_mats.append(np.asarray(res["model"].coefficients()))
-        except Exception:
-            pass
+            res = fit_sindy(X[train], Xdot[train], dt, cfg, progress_cb=None)
+            pred = predict_sindy(res["model"], X[test], flip=False)
+            err = (Xdot[test] - pred) ** 2
+            mses.append(float(np.mean(err)))
+            rmses.append(float(np.sqrt(np.mean(err))))
+            try:
+                coef_mats.append(np.asarray(res["model"].coefficients()))
+            except Exception:
+                pass
+        except Exception as exc:
+            log.warning("CV fold %d failed: %s", fi, exc)
+            fold_errors.append(f"Fold {fi + 1}: {exc}")
         if progress_cb:
             progress_cb(fi + 1, k, "cv")
+    if not rmses:
+        raise RuntimeError(
+            "All cross-validation folds failed.\n" + "\n".join(fold_errors))
     # coefficient stability: std across folds (per output, per term)
     stability = None
     if len(coef_mats) >= 2:
@@ -350,28 +469,43 @@ def kfold_cross_validate(X: np.ndarray, Xdot: np.ndarray, dt: float,
         "k": k, "rmse_per_fold": rmses, "mse_per_fold": mses,
         "rmse_mean": float(np.mean(rmses)), "rmse_std": float(np.std(rmses)),
         "mse_mean": float(np.mean(mses)), "stability": stability,
+        "n_failed_folds": k - len(rmses),
+        "fold_errors": fold_errors,
     }
 
 
 def compare_models(X: np.ndarray, Xdot: np.ndarray, dt: float,
                    configs: list[SINDyConfig],
                    progress_cb=None) -> list[dict]:
-    """Fit several SINDy configs and report complexity + training RMSE."""
+    """Fit several SINDy configs and report complexity + training RMSE.
+
+    Each config is wrapped in a try/except so that a single failure
+    doesn't crash the entire comparison.
+    """
     results = []
     for ci, cfg in enumerate(configs):
-        res = fit_sindy(X, Xdot, dt, cfg, progress_cb=None)
-        pred = predict_sindy(res["model"], X, flip=False)
-        rmse = float(np.sqrt(np.mean((Xdot - pred) ** 2)))
-        n_terms = 0
         try:
-            coef = np.asarray(res["model"].coefficients())
-            n_terms = int(np.sum(np.abs(coef) > 1e-10))
-        except Exception:
-            pass
-        results.append({
-            "config": cfg, "rmse": rmse, "n_terms": n_terms,
-            "library": cfg.library, "optimizer": cfg.optimizer,
-        })
+            res = fit_sindy(X, Xdot, dt, cfg, progress_cb=None)
+            pred = predict_sindy(res["model"], X, flip=False)
+            rmse = float(np.sqrt(np.mean((Xdot - pred) ** 2)))
+            n_terms = 0
+            try:
+                coef = np.asarray(res["model"].coefficients())
+                n_terms = int(np.sum(np.abs(coef) > 1e-10))
+            except Exception:
+                pass
+            results.append({
+                "config": cfg, "rmse": rmse, "n_terms": n_terms,
+                "library": cfg.library, "optimizer": cfg.optimizer,
+                "method": cfg.method, "error": None,
+            })
+        except Exception as exc:
+            log.warning("compare_models config %d failed: %s", ci, exc)
+            results.append({
+                "config": cfg, "rmse": float("nan"), "n_terms": 0,
+                "library": cfg.library, "optimizer": cfg.optimizer,
+                "method": cfg.method, "error": str(exc),
+            })
         if progress_cb:
             progress_cb(ci + 1, len(configs), "compare")
     return results

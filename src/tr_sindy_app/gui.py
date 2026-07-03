@@ -625,7 +625,21 @@ class FluidGui(QtWidgets.QMainWindow):
         sg = QtWidgets.QGroupBox("SINDy MODEL")
         sgl = QtWidgets.QGridLayout(sg)
         sgl.setSpacing(8)
-        sgl.addWidget(QtWidgets.QLabel("Library:"), 0, 0)
+        sgl.addWidget(QtWidgets.QLabel("Method:"), 0, 0)
+        self.method_combo = QtWidgets.QComboBox()
+        self.method_combo.addItems([
+            "classical", "sindy_pi", "pde_find", "weak", "ensemble", "sindyc",
+        ])
+        self.method_combo.setToolTip(
+            "classical: Standard sparse regression (STLSQ/SR3/FROLS)\n"
+            "sindy_pi: SINDy-PI — parallel implicit, rational nonlinearities\n"
+            "pde_find: PDE-FIND — spatial-temporal PDE discovery\n"
+            "weak: WSINDy — weak formulation, robust to noise\n"
+            "ensemble: E-SINDy — bagging + thresholding for noise robustness\n"
+            "sindyc: SINDy with control inputs")
+        self.method_combo.currentTextChanged.connect(self._on_sindy_method_changed)
+        sgl.addWidget(self.method_combo, 0, 1)
+        sgl.addWidget(QtWidgets.QLabel("Library:"), 0, 2)
         self.lib_combo = QtWidgets.QComboBox()
         self.lib_combo.addItems(["polynomial", "fourier", "combined", "custom", "trig"])
         self.lib_combo.setToolTip(
@@ -633,23 +647,69 @@ class FluidGui(QtWidgets.QMainWindow):
             "fourier/trig: FourierLibrary (periodic flows)\n"
             "combined: polynomial × Fourier tensor product\n"
             "custom: user-defined nonlinear terms")
-        sgl.addWidget(self.lib_combo, 0, 1)
-        sgl.addWidget(QtWidgets.QLabel("Degree:"), 0, 2)
+        sgl.addWidget(self.lib_combo, 0, 3)
+        sgl.addWidget(QtWidgets.QLabel("Degree:"), 1, 0)
         self.degree_spin = QtWidgets.QSpinBox()
         self.degree_spin.setRange(1, 5); self.degree_spin.setValue(3)
-        sgl.addWidget(self.degree_spin, 0, 3)
-        sgl.addWidget(QtWidgets.QLabel("Optimizer:"), 1, 0)
+        sgl.addWidget(self.degree_spin, 1, 1)
+        sgl.addWidget(QtWidgets.QLabel("Optimizer:"), 1, 2)
         self.opt_combo = QtWidgets.QComboBox()
         self.opt_combo.addItems(["stlsq", "sr3", "frols", "constrained_sr3"])
-        sgl.addWidget(self.opt_combo, 1, 1)
-        sgl.addWidget(QtWidgets.QLabel("Threshold:"), 1, 2)
+        sgl.addWidget(self.opt_combo, 1, 3)
+        sgl.addWidget(QtWidgets.QLabel("Threshold:"), 2, 0)
         self.thresh_spin = QtWidgets.QDoubleSpinBox()
         self.thresh_spin.setRange(0.001, 1.0); self.thresh_spin.setSingleStep(0.01)
         self.thresh_spin.setValue(0.07); self.thresh_spin.setDecimals(3)
-        sgl.addWidget(self.thresh_spin, 1, 3)
+        sgl.addWidget(self.thresh_spin, 2, 1)
         self.divfree_chk = QtWidgets.QCheckBox("Divergence-free constraint")
         self.divfree_chk.setToolTip("Enforce incompressibility (∇·u = 0).")
-        sgl.addWidget(self.divfree_chk, 2, 0, 1, 4)
+        sgl.addWidget(self.divfree_chk, 2, 2, 1, 2)
+
+        # Method-specific parameter widgets (shown/hidden dynamically)
+        # Ensemble-SINDy parameters
+        self.ensemble_n_spin = QtWidgets.QSpinBox()
+        self.ensemble_n_spin.setRange(1, 200); self.ensemble_n_spin.setValue(20)
+        self.ensemble_n_spin.setToolTip("Number of bagged models for E-SINDy.")
+        self.ensemble_n_label = QtWidgets.QLabel("N models:")
+        sgl.addWidget(self.ensemble_n_label, 3, 0)
+        sgl.addWidget(self.ensemble_n_spin, 3, 1)
+        self.ensemble_agg_combo = QtWidgets.QComboBox()
+        self.ensemble_agg_combo.addItems(["model", "median"])
+        self.ensemble_agg_combo.setToolTip("Aggregation method for bagged models.")
+        self.ensemble_agg_label = QtWidgets.QLabel("Aggregation:")
+        sgl.addWidget(self.ensemble_agg_label, 3, 2)
+        sgl.addWidget(self.ensemble_agg_combo, 3, 3)
+
+        # Weak-SINDy parameters
+        self.weak_spatial_spin = QtWidgets.QSpinBox()
+        self.weak_spatial_spin.setRange(1, 10); self.weak_spatial_spin.setValue(1)
+        self.weak_spatial_spin.setToolTip("Max spatial frequency of test functions.")
+        self.weak_spatial_label = QtWidgets.QLabel("Spatial freq K:")
+        sgl.addWidget(self.weak_spatial_label, 4, 0)
+        sgl.addWidget(self.weak_spatial_spin, 4, 1)
+        self.weak_temporal_spin = QtWidgets.QSpinBox()
+        self.weak_temporal_spin.setRange(1, 10); self.weak_temporal_spin.setValue(1)
+        self.weak_temporal_spin.setToolTip("Max temporal frequency of test functions.")
+        self.weak_temporal_label = QtWidgets.QLabel("Temporal freq H:")
+        sgl.addWidget(self.weak_temporal_label, 4, 2)
+        sgl.addWidget(self.weak_temporal_spin, 4, 3)
+
+        # PDE-FIND parameters
+        self.pde_spatial_spin = QtWidgets.QSpinBox()
+        self.pde_spatial_spin.setRange(1, 6); self.pde_spatial_spin.setValue(2)
+        self.pde_spatial_spin.setToolTip("Maximum spatial derivative order.")
+        self.pde_spatial_label = QtWidgets.QLabel("Spatial order:")
+        sgl.addWidget(self.pde_spatial_label, 5, 0)
+        sgl.addWidget(self.pde_spatial_spin, 5, 1)
+        self.pde_temporal_spin = QtWidgets.QSpinBox()
+        self.pde_temporal_spin.setRange(1, 4); self.pde_temporal_spin.setValue(1)
+        self.pde_temporal_spin.setToolTip("Maximum temporal derivative order.")
+        self.pde_temporal_label = QtWidgets.QLabel("Temporal order:")
+        sgl.addWidget(self.pde_temporal_label, 5, 2)
+        sgl.addWidget(self.pde_temporal_spin, 5, 3)
+
+        # Initially hide method-specific widgets
+        self._on_sindy_method_changed("classical")
         cl.addWidget(sg)
 
         # Pipeline actions
@@ -1418,13 +1478,43 @@ class FluidGui(QtWidgets.QMainWindow):
     # =================================================================
     #  Pipeline: SINDy
     # =================================================================
+    def _on_sindy_method_changed(self, method: str):
+        """Show/hide method-specific parameter widgets based on selection."""
+        # Ensemble-SINDy widgets
+        show_ensemble = (method == "ensemble")
+        for w in (self.ensemble_n_spin, self.ensemble_n_label,
+                  self.ensemble_agg_combo, self.ensemble_agg_label):
+            w.setVisible(show_ensemble)
+        # Weak-SINDy widgets
+        show_weak = (method == "weak")
+        for w in (self.weak_spatial_spin, self.weak_spatial_label,
+                  self.weak_temporal_spin, self.weak_temporal_label):
+            w.setVisible(show_weak)
+        # PDE-FIND widgets
+        show_pde = (method == "pde_find")
+        for w in (self.pde_spatial_spin, self.pde_spatial_label,
+                  self.pde_temporal_spin, self.pde_temporal_label):
+            w.setVisible(show_pde)
+        # For SINDy-PI and PDE-FIND, the library/optimizer are auto-selected
+        # by the backend; disable the manual controls to avoid confusion.
+        auto_library = method in ("sindy_pi", "pde_find", "weak")
+        self.lib_combo.setEnabled(not auto_library)
+        self.opt_combo.setEnabled(method not in ("ensemble", "sindy_pi"))
+
     def _sindy_config(self):
         return _get_sindy_core().SINDyConfig(
+            method=self.method_combo.currentText(),
             library=self.lib_combo.currentText(),
             degree=int(self.degree_spin.value()),
             optimizer=self.opt_combo.currentText(),
             threshold=float(self.thresh_spin.value()),
             divergence_free=self.divfree_chk.isChecked(),
+            ensemble_n_models=int(self.ensemble_n_spin.value()),
+            ensemble_agg=self.ensemble_agg_combo.currentText(),
+            weak_spatial_freq=int(self.weak_spatial_spin.value()),
+            weak_temporal_freq=int(self.weak_temporal_spin.value()),
+            pde_spatial_order=int(self.pde_spatial_spin.value()),
+            pde_temporal_order=int(self.pde_temporal_spin.value()),
         )
 
     def run_sindy_gui(self):
@@ -1485,7 +1575,8 @@ class FluidGui(QtWidgets.QMainWindow):
         if os.path.exists(pred_path): os.remove(pred_path)
         pred_mmap = np.memmap(pred_path, np.float32, mode='w+', shape=(total, 2))
         n_batches = int(np.ceil(total / bs))
-        X_full = np.memmap(X_path, np.float32, mode='r', shape=(total, 8))
+        n_features = self.sindy_result.get('n_features', 8)
+        X_full = np.memmap(X_path, np.float32, mode='r', shape=(total, n_features))
         for b in range(n_batches):
             b0, b1 = b * bs, min((b + 1) * bs, total)
             pred_mmap[b0:b1] = _get_sindy_core().predict_sindy(model, X_full[b0:b1], flip=True)
@@ -1537,7 +1628,8 @@ class FluidGui(QtWidgets.QMainWindow):
         k, ok = QtWidgets.QInputDialog.getInt(self, "Cross-validation", "k folds:", 5, 2, 10)
         if not ok: return
         total = self.sindy_result['total_points']
-        X = np.memmap(self.sindy_result['X_optical_path'], np.float32, mode='r', shape=(total, 8))
+        n_features = self.sindy_result.get('n_features', 8)
+        X = np.memmap(self.sindy_result['X_optical_path'], np.float32, mode='r', shape=(total, n_features))
         Xd = np.memmap(self.sindy_result['X_dot_optical_path'], np.float32, mode='r', shape=(total, 2))
         n_sub = min(total, 200_000)
         idx = np.random.default_rng(0).choice(total, n_sub, replace=False)
@@ -1545,36 +1637,59 @@ class FluidGui(QtWidgets.QMainWindow):
         self._set_pill("● CROSS-VALIDATING", "busy")
         self.progress.show(); self.progress.setValue(0)
         QtWidgets.QApplication.processEvents()
-        res = _get_sindy_core().kfold_cross_validate(X[idx], Xd[idx], self.sindy_result['DT'], cfg, k,
-            progress_cb=lambda i, n, s: (self.progress.setValue(int(i / n * 100)),
-                                         QtWidgets.QApplication.processEvents()))
+        try:
+            res = _get_sindy_core().kfold_cross_validate(
+                X[idx], Xd[idx], self.sindy_result['DT'], cfg, k,
+                progress_cb=lambda i, n, s: (self.progress.setValue(int(i / n * 100)),
+                                             QtWidgets.QApplication.processEvents()))
+        except Exception as e:
+            self.progress.hide(); self._set_pill("● MODEL FIT", "done")
+            _err(self, "Cross-validation error", str(e)); return
         self.progress.hide(); self._set_pill("● MODEL FIT", "done")
         msg = (f"k={res['k']}\nRMSE: {res['rmse_mean']:.5g} ± {res['rmse_std']:.5g}\n"
                f"MSE: {res['mse_mean']:.5g}\nPer-fold RMSE: {res['rmse_per_fold']}")
         if res.get("stability"):
             msg += f"\nCoef std mean: {res['stability']['coef_std_mean']:.5g}"
+        if res.get("n_failed_folds", 0) > 0:
+            msg += f"\n\n⚠ {res['n_failed_folds']} fold(s) failed:\n"
+            msg += "\n".join(res.get("fold_errors", []))
         _info_dialog(self, "Cross-validation", msg)
 
     def run_model_comparison(self):
         if 'X_optical_path' not in self.sindy_result:
             _warn(self, "No data", "Fit a model first."); return
         total = self.sindy_result['total_points']
-        X = np.memmap(self.sindy_result['X_optical_path'], np.float32, mode='r', shape=(total, 8))
+        n_features = self.sindy_result.get('n_features', 8)
+        X = np.memmap(self.sindy_result['X_optical_path'], np.float32, mode='r', shape=(total, n_features))
         Xd = np.memmap(self.sindy_result['X_dot_optical_path'], np.float32, mode='r', shape=(total, 2))
         n_sub = min(total, 200_000)
         idx = np.random.default_rng(0).choice(total, n_sub, replace=False)
+        sc = _get_sindy_core()
+        method = self._sindy_config().method
         configs = [
-            _get_sindy_core().SINDyConfig(library="polynomial", degree=2, threshold=0.07),
-            _get_sindy_core().SINDyConfig(library="polynomial", degree=3, threshold=0.07),
-            _get_sindy_core().SINDyConfig(library="fourier", n_freq=1, threshold=0.07),
-            _get_sindy_core().SINDyConfig(library="combined", degree=2, threshold=0.07),
+            sc.SINDyConfig(method=method, library="polynomial", degree=2, threshold=0.07),
+            sc.SINDyConfig(method=method, library="polynomial", degree=3, threshold=0.07),
+            sc.SINDyConfig(method=method, library="fourier", n_freq=1, threshold=0.07),
+            sc.SINDyConfig(method=method, library="combined", degree=2, threshold=0.07),
         ]
         self._set_pill("● COMPARING", "busy")
-        res = _get_sindy_core().compare_models(X[idx], Xd[idx], self.sindy_result['DT'], configs)
-        self._set_pill("● MODEL FIT", "done")
+        self.progress.show(); self.progress.setValue(0)
+        QtWidgets.QApplication.processEvents()
+        try:
+            res = sc.compare_models(
+                X[idx], Xd[idx], self.sindy_result['DT'], configs,
+                progress_cb=lambda i, n, s: (self.progress.setValue(int(i / n * 100)),
+                                             QtWidgets.QApplication.processEvents()))
+        except Exception as e:
+            self.progress.hide(); self._set_pill("● MODEL FIT", "done")
+            _err(self, "Comparison error", str(e)); return
+        self.progress.hide(); self._set_pill("● MODEL FIT", "done")
         lines = ["library          optimizer      rmse      n_terms"]
         for r in res:
-            lines.append(f"{r['library']:16s} {r['optimizer']:14s} {r['rmse']:.4g}  {r['n_terms']}")
+            if r.get("error"):
+                lines.append(f"{r['library']:16s} {r['optimizer']:14s}  ERROR   —  {r['error'][:40]}")
+            else:
+                lines.append(f"{r['library']:16s} {r['optimizer']:14s} {r['rmse']:.4g}  {r['n_terms']}")
         _info_dialog(self, "Model comparison", "\n".join(lines))
 
     # =================================================================
