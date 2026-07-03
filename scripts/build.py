@@ -68,6 +68,25 @@ EXCLUDES_BASE = [
 
 # Hidden imports that PyInstaller can't auto-detect
 HIDDEN_IMPORTS = [
+    # OpenCV — PyInstaller's cv2 hook often misses contrib submodules.
+    # cv2.optflow is required by the TV-L1 backend (opencv-contrib-python).
+    "cv2",
+    "cv2.cv2",
+    "cv2.optflow",
+    "cv2.detail",
+    "cv2.fisheye",
+    "cv2.stereo",
+    "cv2.ximgproc",
+    "cv2.xfeatures2d",
+    "cv2.ml",
+    "cv2.dnn",
+    "cv2.flann",
+    "cv2.video",
+    "cv2.videoio",
+    "cv2.imgproc",
+    "cv2.imgcodecs",
+    "cv2.calib3d",
+    # sklearn / scipy — imported lazily inside pysindy
     "sklearn.linear_model",
     "sklearn.utils._typedefs",
     "scipy.ndimage",
@@ -229,11 +248,19 @@ def _generate_spec(onefile, excludes, hiddenimports, datas):
 
 block_cipher = None
 
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_data_files
+
+# Collect OpenCV shared libraries (.dll/.so/.dylib) and data files so
+# all cv2 submodules (including cv2.optflow from opencv-contrib) are
+# available at runtime.
+cv2_binaries = collect_dynamic_libs('cv2')
+cv2_datas = collect_data_files('cv2')
+
 a = Analysis(
     ['run.py'],
     pathex=['src'],
-    binaries=[],
-    datas=[{datas_str}],
+    binaries=cv2_binaries,
+    datas=[{datas_str}] + cv2_datas,
     hiddenimports=[{hidden_str}],
     hookspath=[],
     hooksconfig={{}},
@@ -273,11 +300,19 @@ exe = EXE(
 
 block_cipher = None
 
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_data_files
+
+# Collect OpenCV shared libraries (.dll/.so/.dylib) and data files so
+# all cv2 submodules (including cv2.optflow from opencv-contrib) are
+# available at runtime.
+cv2_binaries = collect_dynamic_libs('cv2')
+cv2_datas = collect_data_files('cv2')
+
 a = Analysis(
     ['run.py'],
     pathex=['src'],
-    binaries=[],
-    datas=[{datas_str}],
+    binaries=cv2_binaries,
+    datas=[{datas_str}] + cv2_datas,
     hiddenimports=[{hidden_str}],
     hookspath=[],
     hooksconfig={{}},

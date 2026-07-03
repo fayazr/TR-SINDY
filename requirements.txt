@@ -1,7 +1,6 @@
 # Core (required)
 PyQt6>=6.0.0
-opencv-python>=4.5.0
-opencv-contrib-python>=4.5.0   # needed for TV-L1 optical flow (cv2.optflow)
+opencv-contrib-python>=4.5.0   # includes cv2.optflow (TV-L1) and all extra modules
 numpy>=1.19.0
 scipy>=1.7.0
 pandas>=1.3.0
