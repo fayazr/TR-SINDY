@@ -28,6 +28,7 @@ The app features a gold/cream Turbulence Realm brand identity matching the
 
 ## Table of Contents
 
+- [What's New in v2.2.1](#whats-new-in-v221)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Disclaimer](#disclaimer)
@@ -54,6 +55,52 @@ The app features a gold/cream Turbulence Realm brand identity matching the
 - [Testing & Development](#testing--development)
 - [Citation](#citation)
 - [Author](#author)
+
+## What's New in v2.2.1
+
+### SINDy Method Variants
+The SINDy Model card now has a **Method** dropdown with six sparse-regression
+frameworks, each tailored to a different class of dynamical system:
+
+| Method | Description |
+|--------|-------------|
+| **Classical SINDy** | Standard sparse regression (STLSQ/SR3/FROLS) |
+| **SINDy-PI** | Parallel implicit — rational nonlinearities, implicit ODEs |
+| **PDE-FIND** | Spatial-temporal PDE discovery (Navier-Stokes, advection) |
+| **WSINDy** | Weak formulation — noise-robust via integral test functions |
+| **E-SINDy** | Ensemble bagging + library ensembling for uncertainty quantification |
+| **SINDYc** | SINDy with control — external inputs, forcing, feedback |
+
+Method-specific parameters (ensemble size, weak-formulation frequencies,
+PDE derivative orders) appear automatically in the GUI when you select a
+method.
+
+### Crash-Resistant Cross-Validation & Comparison
+- **Cross-validate** wraps each k-fold in a try/except — a single fold
+  failure no longer aborts the entire run.
+- **Compare** wraps each library/config in a try/except — failed configs
+  show "ERROR" in the comparison table while the rest complete.
+
+### Windows Build Fixes
+- **PyTorch bundled**: CPU-only torch, torchvision, ONNX, and ONNX Runtime
+  are now included in the Windows installer. ML models (PINN, FNO,
+  DeepONet, ConvLSTM, VAE, GAN) work out of the box — no torch install
+  prompt.
+- **Missing libraries fixed**: sympy, scipy.signal, scipy.stats,
+  scipy.optimize, matplotlib.animation, and pysindy submodules are now
+  explicitly included as hidden imports (they were being stripped by
+  PyInstaller's dependency scanner).
+- **Animated heatmap fixed**: now uses an embedded Qt FigureCanvas dialog
+  with Play/Pause control instead of the blocking `plt.show()` that
+  didn't work in the bundled environment.
+- **Title bar icon fixed**: now uses `_find_logo()` to locate `logo.ico`
+  in the PyInstaller bundle (`_MEIPASS`) instead of checking the CWD.
+- **Application icon**: the Windows .exe, installer, Start Menu shortcuts,
+  and taskbar now all display the Turbulence Realm gold logo.
+
+### First-Launch Session Restore
+- Fresh installs no longer prompt to restore a non-existent session.
+- Auto-save is honored: if disabled in settings, no restore prompt appears.
 
 ## Features
 
@@ -179,15 +226,15 @@ before proceeding.
 ## Installation
 
 Pre-built installers are available from the
-[Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.0).
+[Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.1).
 No Python installation is required — everything is bundled.
 
 ### Windows Installation
 
 #### Option A: Installer (recommended)
 
-1. Download **`TurbulenceRealmSINDy-2.2.0-Setup.exe`** from the
-   [Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.0).
+1. Download **`TurbulenceRealmSINDy-2.2.1-Setup.exe`** from the
+   [Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.1).
 2. Double-click the downloaded `.exe` file.
 3. The install wizard will launch:
    - **Welcome** — click Next
@@ -214,13 +261,13 @@ No registry entries, no Start Menu shortcuts — just run the exe directly.
 
 #### Option A: Interactive installer (recommended)
 
-1. Download **`TurbulenceRealmSINDy-2.2.0-Linux-Installer.run`** from the
-   [Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.0).
+1. Download **`TurbulenceRealmSINDy-2.2.1-Linux-Installer.run`** from the
+   [Releases page](https://github.com/fayazr/TR-SINDY/releases/tag/v2.2.1).
 2. Make it executable and run it:
 
 ```bash
-chmod +x TurbulenceRealmSINDy-2.2.0-Linux-Installer.run
-./TurbulenceRealmSINDy-2.2.0-Linux-Installer.run
+chmod +x TurbulenceRealmSINDy-2.2.1-Linux-Installer.run
+./TurbulenceRealmSINDy-2.2.1-Linux-Installer.run
 ```
 
 3. The installer will:
@@ -244,11 +291,11 @@ sudo /opt/TurbulenceRealmSINDy/uninstall.sh
 
 #### Option B: .deb package (Debian/Ubuntu)
 
-1. Download **`TurbulenceRealmSINDy-2.2.0-amd64.deb`**.
+1. Download **`TurbulenceRealmSINDy-2.2.1-amd64.deb`**.
 2. Install with dpkg:
 
 ```bash
-sudo dpkg -i TurbulenceRealmSINDy-2.2.0-amd64.deb
+sudo dpkg -i TurbulenceRealmSINDy-2.2.1-amd64.deb
 ```
 
 3. The app appears in your application menu. Launch it or run:
@@ -790,7 +837,7 @@ pyinstaller TurbulenceRealmSINDy.spec
 iscc TurbulenceRealmSINDy.iss
 ```
 
-The installer will be in `installer/TurbulenceRealmSINDy-2.2.0-Setup.exe`.
+The installer will be in `installer/TurbulenceRealmSINDy-2.2.1-Setup.exe`.
 
 #### Installer features
 
@@ -826,7 +873,7 @@ pyinstaller TurbulenceRealmSINDy.spec
 python scripts/build_linux_installer.py
 ```
 
-The installer will be in `installer/TurbulenceRealmSINDy-2.2.0-Linux-Installer.run`.
+The installer will be in `installer/TurbulenceRealmSINDy-2.2.1-Linux-Installer.run`.
 
 > The legacy Makeself-based builder (`scripts/make_linux_installer.sh`) is
 > also available if `makeself` is installed (`sudo apt install makeself`).
@@ -865,13 +912,13 @@ pyinstaller TurbulenceRealmSINDy.spec
 ./scripts/make_deb.sh
 ```
 
-The package will be in `installer/TurbulenceRealmSINDy-2.2.0-amd64.deb`.
+The package will be in `installer/TurbulenceRealmSINDy-2.2.1-amd64.deb`.
 
 #### Install / uninstall
 
 ```bash
 # Install
-sudo dpkg -i installer/TurbulenceRealmSINDy-2.2.0-amd64.deb
+sudo dpkg -i installer/TurbulenceRealmSINDy-2.2.1-amd64.deb
 
 # Uninstall
 sudo dpkg -r turbulencerealm-sindy
