@@ -5,10 +5,11 @@
 ;    - Install location selection
 ;    - Start Menu + optional Desktop shortcuts
 ;    - Add/Remove Programs entry with uninstaller
+;    - Per-user data directory under %USERPROFILE%\.tr_sindy
 ; ============================================================
 
 #define MyAppName        "Turbulence Realm SINDy"
-#define MyAppVersion     "2.2.0"
+#define MyAppVersion     "2.2.1"
 #define MyAppPublisher   "Turbulence Realm"
 #define MyAppURL         "https://www.turbulencerealm.com"
 #define MyAppExeName     "TurbulenceRealmSINDy.exe"
@@ -28,7 +29,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 
 ; Output
-OutputBaseFilename=TurbulenceRealmSINDy-2.2.0-Setup
+OutputBaseFilename=TurbulenceRealmSINDy-2.2.1-Setup
 OutputDir=installer
 Compression=lzma2
 SolidCompression=yes
@@ -55,18 +56,27 @@ Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "A
 ; Bundle the entire PyInstaller output folder
 Source: "build\dist\TurbulenceRealmSINDy\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
 
+[Dirs]
+; Per-user writable data directory for memmaps / session state.
+; Created for every user at install time so the app never tries to
+; write velocity memmaps into the read-only Program Files folder.
+Name: "{%USERPROFILE}\.tr_sindy\velocity_mmaps"; Flags: uninsneveruninstall
+
 [Icons]
-; Start Menu shortcut
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+; Start Menu shortcut — set StartIn to the user home so the app's
+; per-user data directory is used, not Program Files.
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"
 ; Start Menu uninstall shortcut
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 ; Optional desktop shortcut
-Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; WorkingDir: "{%USERPROFILE}"
 
 [Run]
 ; Offer to launch the app after install
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent; WorkingDir: "{%USERPROFILE}"
 
 [UninstallDelete]
-; Clean up generated files on uninstall
+; Clean up installed application files on uninstall.
+; Per-user data under %USERPROFILE%\.tr-sindy is intentionally NOT
+; removed so the user does not lose their work / session state.
 Type: filesandordirs; Name: "{app}"

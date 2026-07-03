@@ -17,6 +17,8 @@ All backends return a flow array of shape (H, W, 2) in (x, y) pixel units.
 
 from __future__ import annotations
 
+import gc
+import os
 import warnings
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -362,6 +364,36 @@ def _denoise(gray, cfg: FlowConfig):
     return gray
 
 
+def _safe_remove(path: str) -> None:
+    """Remove a file, tolerating Windows file-locking of open memmaps."""
+    try:
+        os.remove(path)
+    except Exception:
+        pass
+
+
+def _close_memmap(mm) -> None:
+    """Flush and release a numpy memmap so the underlying file is unlocked.
+
+    On Windows the OS keeps memory-mapped files locked until the mapping
+    object is explicitly closed.  Simply letting the memmap go out of scope
+    relies on garbage collection which may be delayed, causing subsequent
+    ``os.remove`` / ``np.memmap(..., mode='w+')`` calls to fail with
+    ``PermissionError``.  We flush, then del + gc to force immediate release.
+    """
+    if mm is None:
+        return
+    try:
+        mm.flush()
+    except Exception:
+        pass
+    try:
+        del mm
+    except Exception:
+        pass
+    gc.collect()
+
+
 def process_video(video_file: str, roi_box, meters_per_pixel: float,
                   cfg: FlowConfig, mmap_paths: dict,
                   progress_cb: Optional[Callable[[int, int, str], None]] = None,
@@ -372,12 +404,22 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
     mmap_paths must contain 'u', 'v', 'frames' absolute .dat paths.
     Returns a metadata dict (also stored into mmap_paths by caller).
     """
-    xa, ya, xb, yb = roi_box
+    xa, ya, xb, yb = (int(v) for v in roi_box)
     roi_w, roi_h = xb - xa, yb - ya
+    if roi_w <= 0 or roi_h <= 0:
+        raise ValueError(f"Invalid ROI {roi_box}: width={roi_w}, height={roi_h}")
     cap = cv2.VideoCapture(video_file)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {video_file}")
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n_frames = max(total - 1, 1)
+
+    # Remove stale memmap files.  On Windows these may still be locked by
+    # a previous run whose memmap objects have not yet been GC'd; the
+    # _close_memmap helper (called at the end of every run) handles that.
+    for key in ("u", "v", "frames"):
+        _safe_remove(mmap_paths[key])
 
     u_mmap = np.memmap(mmap_paths["u"], dtype=np.float32, mode="w+",
                        shape=(n_frames, roi_h, roi_w))
@@ -389,57 +431,66 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
     ret, prev_full = cap.read()
     if not ret:
         cap.release()
+        _close_memmap(u_mmap); _close_memmap(v_mmap); _close_memmap(frame_mmap)
         raise RuntimeError("Could not read first frame from video.")
     prev_gray = _denoise(cv2.cvtColor(prev_full[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
 
     quality_log = []
     raw_stack = []  # only kept if temporal smoothing requested
     do_smooth = cfg.temporal_smoothing != "none"
+    frames_written = 0  # actual count (may be < n_frames if video ends early)
 
-    for i in range(n_frames):
-        ret, frame = cap.read()
-        if not ret:
-            n_frames = i
-            break
-        curr_gray = _denoise(cv2.cvtColor(frame[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
-        if cfg.multiscale:
-            flow = compute_pair_multiscale(prev_gray, curr_gray, cfg.backend,
-                                           cfg.backend_params, cfg.multiscale_levels)
-        else:
-            flow = compute_pair(prev_gray, curr_gray, cfg.backend, cfg.backend_params)
-        if do_smooth:
-            raw_stack.append(flow.copy())
-        else:
-            u_mmap[i] = flow[..., 0] * meters_per_pixel * fps
-            v_mmap[i] = flow[..., 1] * meters_per_pixel * fps
-        frame_mmap[i] = curr_gray
-        frame_mmap.flush()
-        prev_gray = curr_gray.copy()
+    try:
+        for i in range(n_frames):
+            ret, frame = cap.read()
+            if not ret:
+                break
+            curr_gray = _denoise(cv2.cvtColor(frame[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
+            if cfg.multiscale:
+                flow = compute_pair_multiscale(prev_gray, curr_gray, cfg.backend,
+                                               cfg.backend_params, cfg.multiscale_levels)
+            else:
+                flow = compute_pair(prev_gray, curr_gray, cfg.backend, cfg.backend_params)
+            if do_smooth:
+                raw_stack.append(flow.copy())
+            else:
+                u_mmap[i] = flow[..., 0] * meters_per_pixel * fps
+                v_mmap[i] = flow[..., 1] * meters_per_pixel * fps
+            frame_mmap[i] = curr_gray
+            frame_mmap.flush()
 
-        if cfg.compute_quality and (i % max(1, n_frames // 30) == 0):
-            quality_log.append(flow_quality_metrics(prev_gray, curr_gray, flow))
+            # Quality metrics must use the *predecessor* frame, so compute
+            # them BEFORE updating prev_gray.
+            if cfg.compute_quality and (i % max(1, n_frames // 30) == 0):
+                quality_log.append(flow_quality_metrics(prev_gray, curr_gray, flow))
 
-        if preview_cb and (i % max(1, n_frames // 40) == 0 or i == n_frames - 1):
-            preview_cb(_make_preview(curr_gray, flow), i)
+            prev_gray = curr_gray.copy()
+            frames_written = i + 1
 
-        if progress_cb and (i % 3 == 0 or i == n_frames - 1):
-            progress_cb(i + 1, n_frames, "optical flow")
+            if preview_cb and (i % max(1, n_frames // 40) == 0 or i == n_frames - 1):
+                preview_cb(_make_preview(curr_gray, flow), i)
 
-    cap.release()
+            if progress_cb and (i % 3 == 0 or i == n_frames - 1):
+                progress_cb(i + 1, n_frames, "optical flow")
+    finally:
+        cap.release()
 
     if do_smooth and raw_stack:
         stack = np.stack(raw_stack, axis=0)
         sm = temporal_smooth(stack, cfg.temporal_smoothing,
                              cfg.temporal_alpha, cfg.temporal_window)
-        for i in range(sm.shape[0]):
-            u_mmap[i] = sm[i, ..., 0] * meters_per_pixel * fps
-            v_mmap[i] = sm[i, ..., 1] * meters_per_pixel * fps
+        for j in range(sm.shape[0]):
+            u_mmap[j] = sm[j, ..., 0] * meters_per_pixel * fps
+            v_mmap[j] = sm[j, ..., 1] * meters_per_pixel * fps
+        frames_written = sm.shape[0]
 
     u_mmap.flush()
     v_mmap.flush()
     frame_mmap.flush()
+    _close_memmap(u_mmap); _close_memmap(v_mmap); _close_memmap(frame_mmap)
+
     return {
-        "frames": n_frames, "roi_h": roi_h, "roi_w": roi_w, "FPS": fps,
+        "frames": frames_written, "roi_h": roi_h, "roi_w": roi_w, "FPS": fps,
         "backend": cfg.backend, "multiscale": cfg.multiscale,
         "temporal_smoothing": cfg.temporal_smoothing,
         "quality_log": quality_log,

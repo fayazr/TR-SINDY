@@ -7,10 +7,11 @@ persist across sessions.
 
 from __future__ import annotations
 
+import os
 from PyQt6 import QtCore, QtWidgets
 
 DEFAULTS = {
-    "mmap_dir": "./velocity_mmaps",
+    "mmap_dir": os.path.join(os.path.expanduser("~"), ".tr_sindy", "velocity_mmaps"),
     "default_backend": "farneback",
     "theme": "dark",
     "recent_count": 10,

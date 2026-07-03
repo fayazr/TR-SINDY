@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-07-02
+
+### Fixed
+- **Windows crash on "Process Optical Flow"**: the velocity-mmap directory
+  defaulted to the relative path `./velocity_mmaps`, which on Windows
+  resolves against the (read-only) `C:\Program Files\...` install folder
+  when launched from a Start Menu shortcut. `os.makedirs` /
+  `np.memmap(mode='w+')` then raised `PermissionError`, killing the app.
+  The directory now defaults to `%USERPROFILE%\.tr_sindy\velocity_mmaps`
+  (writable per-user), and the Inno Setup installer pre-creates it.
+- **Windows memmap file-locking**: `np.memmap` objects were never
+  explicitly closed, so Windows kept the `.dat` files locked after a run
+  and the next run's `os.remove` / `mode='w+'` failed with
+  `PermissionError`. A new `_close_memmap` helper flushes, deletes, and
+  GCs each mapping before the function returns.
+- **QImage buffer-lifetime crash**: the live optical-flow preview built a
+  `QImage` directly on the numpy array's `data` pointer without keeping a
+  reference; once the array was collected Qt read freed memory and
+  crashed. The preview now copies to a stable `bytes` buffer retained on
+  the widget.
+- **Quality-metrics wrong frame**: `flow_quality_metrics` was called after
+  `prev_gray = curr_gray.copy()`, so it compared the current frame with
+  itself (zero forward-backward error). The call now happens before the
+  update.
+- **Early-video-end shape mismatch**: when the video ended before
+  `n_frames`, the returned `frames` count still reported the full
+  `n_frames`, so downstream SINDy/visualisation memmaps were opened with
+  the wrong shape and read garbage. A `frames_written` counter now
+  reports the actual count.
+- **Unguarded `os.makedirs`**: `run_optical_flow_gui` called
+  `os.makedirs` outside the try/except, so a permission error crashed the
+  app instead of showing a dialog. It is now caught and reported.
+- **ROI/video validation**: `process_video` now validates the ROI
+  dimensions and that the video actually opens, raising clear errors
+  instead of crashing inside OpenCV.
+
+### Changed
+- Inno Setup script bumped to 2.2.1, pre-creates the per-user data
+  directory, sets shortcut `WorkingDir` to `%USERPROFILE%`, and no longer
+  deletes user data on uninstall.
+- Added `scripts/build_windows_installer.py` — one-command PyInstaller +
+  Inno Setup build for Windows.
+
 ## [2.2.0] - 2026-07-02
 
 ### Fixed

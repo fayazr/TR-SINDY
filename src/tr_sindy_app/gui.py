@@ -258,7 +258,15 @@ class FluidGui(QtWidgets.QMainWindow):
         self.finished = False
         self.X_pred_optical = None
         self.history = project.ProcessingHistory()
-        self._mmap_dir = "./velocity_mmaps"
+        # Use a writable per-user directory for memmaps.  A relative path
+        # like "./velocity_mmaps" resolves against the *current working
+        # directory*, which on Windows is typically "C:\Program Files\..."
+        # (read-only for a standard user) when launched from a Start Menu
+        # shortcut — causing os.makedirs / np.memmap(mode='w+') to fail
+        # with PermissionError and crash the app.  Fall back to the
+        # settings value if the user has explicitly chosen one.
+        self._mmap_dir = os.path.join(
+            os.path.expanduser("~"), ".tr_sindy", "velocity_mmaps")
 
         # ---- central: glass background + nav rail + stacked pages ----
         central = QtWidgets.QWidget()
@@ -1287,15 +1295,27 @@ class FluidGui(QtWidgets.QMainWindow):
     #  Pipeline: optical flow
     # =================================================================
     def _show_of_preview(self, bgr, frame_idx: int = 0):
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        qimg = QtGui.QImage(rgb.data, w, h, 3 * w, QtGui.QImage.Format.Format_RGB888)
-        pix = QtGui.QPixmap.fromImage(qimg)
-        tw = max(self.of_preview.width() - 8, 200)
-        th = max(self.of_preview.height() - 8, 200)
-        self.of_preview.setPixmap(pix.scaled(
-            tw, th, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
+        try:
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            h, w = rgb.shape[:2]
+            # Copy to a contiguous buffer and keep a reference on the
+            # QImage: Qt does not copy the data, so if `rgb` (or the
+            # caller's array) is freed before the pixmap is rendered the
+            # QImage points to freed memory and the app crashes.  This is
+            # the classic PyQt "QImage buffer lifetime" crash on Windows.
+            buf = np.ascontiguousarray(rgb).tobytes()
+            qimg = QtGui.QImage(buf, w, h, 3 * w, QtGui.QImage.Format.Format_RGB888)
+            pix = QtGui.QPixmap.fromImage(qimg)
+            tw = max(self.of_preview.width() - 8, 200)
+            th = max(self.of_preview.height() - 8, 200)
+            self.of_preview.setPixmap(pix.scaled(
+                tw, th, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+            # Keep a reference so the buffer is not collected before Qt
+            # has finished with the pixmap.
+            self._of_preview_buf = buf
+        except Exception:
+            log.debug("preview render failed", exc_info=True)
         QtWidgets.QApplication.processEvents()
 
     def _flow_config(self) -> optical_flow.FlowConfig:
@@ -1317,9 +1337,23 @@ class FluidGui(QtWidgets.QMainWindow):
         self._set_pill("● OPTICAL FLOW", "busy")
         self.progress.show(); self.progress.setValue(0)
         QtWidgets.QApplication.processEvents()
-        box = self.result['roi_box']
-        mpp = self.result['meters_per_pixel']
-        os.makedirs(self._mmap_dir, exist_ok=True)
+        box = self.result.get('roi_box')
+        mpp = self.result.get('meters_per_pixel')
+        if not box or mpp is None:
+            self.progress.hide()
+            self._set_pill("● ERROR", "idle")
+            _err(self, "Optical flow error",
+                 "ROI / calibration data is missing. Please redo ROI & calibration.")
+            return
+        try:
+            os.makedirs(self._mmap_dir, exist_ok=True)
+        except OSError as e:
+            self.progress.hide()
+            self._set_pill("● ERROR", "idle")
+            _err(self, "Cannot create working directory",
+                 f"Could not create the velocity-mmap directory:\n\n{self._mmap_dir}\n\n{e}\n\n"
+                 "Pick a writable location in Settings → Mmap directory.")
+            return
         mmap_paths = {
             "u": os.path.abspath(os.path.join(self._mmap_dir, "u.dat")),
             "v": os.path.abspath(os.path.join(self._mmap_dir, "v.dat")),
@@ -1331,7 +1365,10 @@ class FluidGui(QtWidgets.QMainWindow):
                 except Exception: pass
 
         def pcb(i, n, stage):
-            self.progress.setValue(int(i / n * 100))
+            try:
+                self.progress.setValue(int(i / n * 100))
+            except Exception:
+                self.progress.setValue(0)
             if i > 0 and n > 0:
                 import time as _t
                 if not hasattr(self, '_of_start_t'):
@@ -1351,7 +1388,19 @@ class FluidGui(QtWidgets.QMainWindow):
         except Exception as e:
             self.progress.hide()
             self._set_pill("● ERROR", "idle")
-            _err(self, "Optical flow error", str(e))
+            log.exception("optical flow failed")
+            _err(self, "Optical flow error", f"{type(e).__name__}: {e}")
+            return
+        finally:
+            # Always clear the start-time marker so the next run recomputes ETA.
+            if hasattr(self, '_of_start_t'):
+                del self._of_start_t
+        if not meta or meta.get('frames', 0) <= 0:
+            self.progress.hide()
+            self._set_pill("● ERROR", "idle")
+            _err(self, "Optical flow error",
+                 "No frames were processed. Check that the video is readable "
+                 "and the ROI is within the frame bounds.")
             return
         self.progress.setValue(100); self.progress.hide()
         self.of_result = {
