@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tr-sindy"
-version = "2.1.0"
+version = "2.2.0"
 description = "Video-based fluid-flow analysis with sparse identification of nonlinear dynamics"
 readme = "README.md"
 license = {file = "LICENSE"}

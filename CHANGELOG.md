@@ -7,7 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-07-02
+
+### Fixed
+- **Autoencoder-SINDy**: the latent SINDy model is now learned jointly with
+  the autoencoder (polynomial candidate library, learnable coefficients,
+  final STLSQ pass) and actually drives `predict_trajectory`; previously the
+  identified coefficients were never used and the "prediction" decoded a
+  frozen zero latent state.
+- **FNO**: added the missing nonlinearity (parallel spectral + pointwise
+  branches with GELU — the old stack was purely linear), kept both positive
+  and negative frequency corners of the spectrum, and clamped the mode count
+  so narrow ROIs no longer crash the spectral convolution.
+- **ConvLSTM**: the cell is now unrolled over time with truncated BPTT (it
+  previously processed frames as independent batch samples with no
+  recurrence) and gained `predict` / `predict_sequence`; the GUI displays the
+  model's real one-step-ahead forecasts instead of the input data.
+- **GAN**: the generator now outputs full flow snapshots (its output size
+  was hard-coded to the hidden width, so samples could never form a field),
+  trains with `BCEWithLogitsLoss`, and the GUI shows the generated fields.
+- **DeepONet**: trains across all frame pairs with randomly placed sensors
+  and joint (u, v) output; previously it memorised a single frame fed
+  through identical branch inputs.
+- **PINN**: trains on several frames with their real timestamps so the time
+  derivative in the Navier–Stokes residual is constrained by data
+  (previously a single frame at t=0).
+- **SINDy fitting**: `fit_sindy` now fits on a random subsample when the
+  dataset exceeds the batch size and reports it; the old loop silently used
+  only the first batch (the first few frames) while the progress bar showed
+  fake batch progress.
+- **Divergence-free option**: now enforced by FFT-based Helmholtz projection
+  of the reconstructed field at prediction time; the previous constraint
+  hook was a no-op.
+- **Ensemble uncertainty**: the reported RMSE is now measured against the
+  actual time derivatives (it previously reported the RMS of the predictions
+  themselves).
+- **MC-dropout**: only dropout layers are switched to train mode, the input
+  is moved to the model's device, and a warning is logged when the model has
+  no dropout layers.
+- **Granger causality**: regressions include an intercept, degrees of
+  freedom are computed correctly, and p-values are available
+  (`return_pvalue=True`); the GUI reports both u→v and v→u with p-values.
+
 ### Changed
+- ML training runs on a background worker thread (`QThread`) instead of
+  blocking the GUI with `processEvents`; the Train button is disabled while
+  a run is in flight.
+- ML models normalise their inputs and (FNO/VAE/GAN/DeepONet) train with
+  mini-batches; FNO reports a validation loss alongside training loss.
+- The ML visualisation slider now scrubs through multi-frame predictions
+  (AE-SINDy trajectory, FNO next-frame predictions, ConvLSTM forecasts, VAE
+  reconstructions, GAN samples).
+
+### Changed (visual)
 - **Visual redesign (v2.2)**: modernized the entire UI aesthetic:
   - New deeper dark palette with cyan (#22D3EE) → indigo (#818CF8) gradient accents
   - Glassmorphism-style surfaces with subtle translucency on cards and group boxes

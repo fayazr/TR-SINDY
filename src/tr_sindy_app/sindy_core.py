@@ -210,29 +210,42 @@ class SINDyConfig:
 def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
               cfg: SINDyConfig,
               feature_names: Optional[list[str]] = None,
+              random_state: int = 0,
               progress_cb=None) -> dict:
-    """Fit a SINDy model. Returns dict with model + metadata."""
+    """Fit a SINDy model. Returns dict with model + metadata.
+
+    When the dataset exceeds ``cfg.batch_size`` rows, a uniformly random
+    subsample of ``cfg.batch_size`` rows is used for the fit (pysindy's
+    optimizers need the full design matrix in memory, so streaming batches
+    is not possible). The subsample size is recorded in the result.
+    """
     if not _HAS_PYSINDY:
         raise RuntimeError("pysindy is required for SINDy modelling.")
     lib = build_library(cfg.library, cfg.degree, cfg.n_freq)
-    constraint = None
     if cfg.divergence_free:
-        # Divergence-free constraint: zero out coefficients of u_x + v_y
-        # contributions. A full constraint matrix is problem-dependent; we
-        # provide a placeholder diagonal-zero mask via ConstrainedSR3.
-        constraint = _divergence_free_constraint(X.shape[1])
-    opt = build_optimizer(cfg.optimizer, cfg.threshold, constraint)
+        # A strict linear coefficient constraint cannot express ∇·u_t = 0
+        # for this pointwise feature set; incompressibility is instead
+        # enforced by projecting the reconstructed field (see
+        # ``project_divergence_free``), applied at prediction time.
+        log.info("divergence-free: will be enforced by Helmholtz projection "
+                 "of the predicted field, not by coefficient constraints.")
+    opt = build_optimizer(cfg.optimizer, cfg.threshold, None)
     model = ps.SINDy(feature_library=lib, optimizer=opt)
     total = X.shape[0]
     bs = max(cfg.batch_size, 1)
-    n_batches = math.ceil(total / bs)
-    for b in range(n_batches):
-        b0, b1 = b * bs, min((b + 1) * bs, total)
-        if b == 0:
-            model.fit(X[b0:b1], t=dt, x_dot=Xdot[b0:b1],
-                      feature_names=feature_names)
-        if progress_cb:
-            progress_cb(b + 1, n_batches, "fit")
+    if total > bs:
+        rng = np.random.default_rng(random_state)
+        idx = np.sort(rng.choice(total, bs, replace=False))
+        X_fit, Xdot_fit = X[idx], Xdot[idx]
+        log.info("fit_sindy: subsampling %d of %d rows (random, seed=%d)",
+                 bs, total, random_state)
+    else:
+        X_fit, Xdot_fit = X, Xdot
+    if progress_cb:
+        progress_cb(0, 1, "fit")
+    model.fit(X_fit, t=dt, x_dot=Xdot_fit, feature_names=feature_names)
+    if progress_cb:
+        progress_cb(1, 1, "fit")
     return {
         "model": model,
         "library": cfg.library,
@@ -241,18 +254,41 @@ def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
         "threshold": cfg.threshold,
         "divergence_free": cfg.divergence_free,
         "n_features": X.shape[1],
+        "n_samples_fit": int(X_fit.shape[0]),
+        "n_samples_total": int(total),
     }
 
 
-def _divergence_free_constraint(n_features: int):
-    """Placeholder constraint matrix for divergence-free flows.
+def project_divergence_free(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Project a 2D velocity field onto its divergence-free part.
 
-    A proper divergence-free constraint requires knowing which feature
-    columns correspond to spatial derivatives of u and v. Here we return
-    None (no constraint) and rely on the optimizer default; users wanting
-    strict enforcement should supply a custom constraint matrix.
+    FFT-based Helmholtz decomposition: removes the curl-free (gradient)
+    component so that ∇·u = 0 up to spectral accuracy (with periodic
+    boundary assumptions). ``u``/``v`` are (H, W) single frames.
     """
-    return None
+    h, w = u.shape
+    ky = np.fft.fftfreq(h)[:, None]
+    kx = np.fft.fftfreq(w)[None, :]
+    k2 = kx ** 2 + ky ** 2
+    k2[0, 0] = 1.0  # avoid division by zero; mean flow is untouched below
+    u_ft = np.fft.fft2(u)
+    v_ft = np.fft.fft2(v)
+    div_ft = kx * u_ft + ky * v_ft
+    u_df = u_ft - kx * div_ft / k2
+    v_df = v_ft - ky * div_ft / k2
+    # keep the mean (k=0) component unchanged
+    u_df[0, 0] = u_ft[0, 0]
+    v_df[0, 0] = v_ft[0, 0]
+    # zero the Nyquist modes: the projector is not Hermitian-symmetric
+    # there, so keeping them would leak divergence back in via real().
+    if h % 2 == 0:
+        u_df[h // 2, :] = 0
+        v_df[h // 2, :] = 0
+    if w % 2 == 0:
+        u_df[:, w // 2] = 0
+        v_df[:, w // 2] = 0
+    return (np.real(np.fft.ifft2(u_df)).astype(u.dtype),
+            np.real(np.fft.ifft2(v_df)).astype(v.dtype))
 
 
 def predict_sindy(model, X: np.ndarray, batch_size: int = 100_000,

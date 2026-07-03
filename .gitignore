@@ -54,6 +54,12 @@ Thumbs.db
 # Logs
 *.log
 
+# Built installer artifacts (build scripts live in scripts/ and linux/)
+installer/
+
+# Tool config
+.devin/
+
 # Nuitka build outputs
 *.build/
 *.dist/

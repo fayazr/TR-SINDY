@@ -82,3 +82,59 @@ class TestTimeDelayEmbedding:
         # n_delays=1: each row has 2 values [t, t+1]
         np.testing.assert_array_equal(emb[0], [0, 1])
         np.testing.assert_array_equal(emb[1], [1, 2])
+
+
+@pysindy_required
+class TestFitSindySubsampling:
+    def _data(self, total):
+        rng = np.random.default_rng(0)
+        X = rng.standard_normal((total, 3)).astype(np.float32)
+        Xdot = (X @ rng.standard_normal((3, 2))).astype(np.float32)
+        return X, Xdot
+
+    def test_subsamples_when_over_batch_size(self):
+        """The old loop silently fit only the *first* batch_size rows."""
+        X, Xdot = self._data(5000)
+        cfg = sindy_core.SINDyConfig(degree=1, batch_size=1000)
+        res = sindy_core.fit_sindy(X, Xdot, 0.1, cfg)
+        assert res["n_samples_fit"] == 1000
+        assert res["n_samples_total"] == 5000
+
+    def test_uses_all_rows_when_small(self):
+        X, Xdot = self._data(500)
+        cfg = sindy_core.SINDyConfig(degree=1, batch_size=1000)
+        res = sindy_core.fit_sindy(X, Xdot, 0.1, cfg)
+        assert res["n_samples_fit"] == 500
+
+
+class TestProjectDivergenceFree:
+    @staticmethod
+    def _max_div(u, v):
+        ky = np.fft.fftfreq(u.shape[0])[:, None]
+        kx = np.fft.fftfreq(u.shape[1])[None, :]
+        return np.abs(kx * np.fft.fft2(u) + ky * np.fft.fft2(v)).max()
+
+    @pytest.mark.parametrize("shape", [(32, 40), (31, 41), (32, 41), (7, 6)])
+    def test_removes_divergence(self, shape):
+        rng = np.random.default_rng(0)
+        u = rng.standard_normal(shape).astype(np.float32)
+        v = rng.standard_normal(shape).astype(np.float32)
+        ud, vd = sindy_core.project_divergence_free(u, v)
+        assert ud.shape == shape and vd.shape == shape
+        assert self._max_div(ud, vd) < 1e-4 * self._max_div(u, v)
+
+    def test_idempotent(self):
+        rng = np.random.default_rng(1)
+        u = rng.standard_normal((16, 20)).astype(np.float32)
+        v = rng.standard_normal((16, 20)).astype(np.float32)
+        ud, vd = sindy_core.project_divergence_free(u, v)
+        ud2, vd2 = sindy_core.project_divergence_free(ud, vd)
+        np.testing.assert_allclose(ud2, ud, atol=1e-5)
+        np.testing.assert_allclose(vd2, vd, atol=1e-5)
+
+    def test_preserves_mean_flow(self):
+        u = np.full((8, 8), 2.0, np.float32)
+        v = np.full((8, 8), -1.0, np.float32)
+        ud, vd = sindy_core.project_divergence_free(u, v)
+        np.testing.assert_allclose(ud.mean(), 2.0, atol=1e-6)
+        np.testing.assert_allclose(vd.mean(), -1.0, atol=1e-6)

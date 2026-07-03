@@ -13,7 +13,7 @@ Included:
     * Variational Autoencoder (VAE / beta-VAE) for flow manifolds
     * Ensemble uncertainty estimation
     * Monte-Carlo dropout uncertainty
-    * GAN / diffusion stubs (generative flow synthesis)
+    * GAN for flow-field synthesis (diffusion remains a stub)
     * GNN placeholder for mesh-structured data
     * Causal SINDy / Granger causality helpers
 """
@@ -84,18 +84,13 @@ def set_reproducible(seed: int = 0, deterministic: bool = True) -> None:
     deterministic : if True, enable ``torch.use_deterministic_algorithms``
         and set ``CUBLAS_WORKSPACE_CONFIG`` so CUDA ops are deterministic.
     """
-    import os
-    import random
-    random.seed(seed)
-    np.random.seed(seed)
+    set_seed(seed)
+    if not deterministic:
+        return
     try:
         import torch
-        torch.manual_seed(seed)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
-        if deterministic:
-            os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-            torch.use_deterministic_algorithms(True, warn_only=True)
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True, warn_only=True)
     except Exception as e:
         log.warning("could not enable deterministic mode: %s", e)
 
@@ -210,14 +205,16 @@ class PINNFlowNet:
 #  Autoencoder-SINDy (latent sparse identification)
 # =====================================================================
 class AutoencoderSINDy:
-    """Encoder -> SINDy in latent space -> decoder.
+    """Encoder -> SINDy in latent space -> decoder (Champion et al. style).
 
-    Trains a small convolutional autoencoder on velocity-field snapshots,
-    fits SINDy on the latent coordinates, and reconstructs predictions.
+    Trains a dense autoencoder on velocity-field snapshots jointly with a
+    learnable sparse dynamics model ``z_dot = Theta(z) @ Xi`` over a
+    polynomial candidate library. After training, STLSQ produces the final
+    sparse coefficients, which drive ``predict_trajectory``.
     """
 
     def __init__(self, latent_dim=4, hidden=32, lr=1e-3, epochs=50,
-                 threshold=0.05, device: Optional[str] = None):
+                 threshold=0.05, poly_order=2, device: Optional[str] = None):
         torch, nn = _require_torch()
         self.torch = torch
         self.nn = nn
@@ -226,11 +223,46 @@ class AutoencoderSINDy:
         self.lr = lr
         self.epochs = epochs
         self.threshold = threshold
+        self.poly_order = poly_order
+        self.dt = 1.0
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.enc = None
         self.dec = None
-        self.sindy_coef = None
+        self.sindy_coef = None            # (n_library, latent_dim) after fit()
         self._dim = None
+        self._x_mean = None
+        self._x_std = None
+
+    def n_library(self) -> int:
+        d = self.latent_dim
+        n = 1 + d
+        if self.poly_order >= 2:
+            n += d * (d + 1) // 2
+        return n
+
+    def library_names(self) -> list[str]:
+        d = self.latent_dim
+        names = ["1"] + [f"z{i}" for i in range(d)]
+        if self.poly_order >= 2:
+            names += [f"z{i}*z{j}" for i in range(d) for j in range(i, d)]
+        return names
+
+    def _theta_torch(self, z):
+        t = self.torch
+        cols = [t.ones_like(z[..., :1]), z]
+        if self.poly_order >= 2:
+            d = self.latent_dim
+            cols += [z[..., i:i + 1] * z[..., j:j + 1]
+                     for i in range(d) for j in range(i, d)]
+        return t.cat(cols, dim=-1)
+
+    def _theta_np(self, z: np.ndarray) -> np.ndarray:
+        cols = [np.ones((z.shape[0], 1), z.dtype), z]
+        if self.poly_order >= 2:
+            d = self.latent_dim
+            cols += [z[:, i:i + 1] * z[:, j:j + 1]
+                     for i in range(d) for j in range(i, d)]
+        return np.concatenate(cols, axis=1)
 
     def _build(self, h, w):
         nn = self.nn
@@ -246,8 +278,11 @@ class AutoencoderSINDy:
             nn.Linear(64, 128), nn.Tanh(),
             nn.Linear(128, h * w * 2),
         ).to(self.device)
+        self.xi = t.nn.Parameter(
+            0.01 * t.randn(self.n_library(), self.latent_dim, device=self.device))
         self.opt = t.optim.Adam(list(self.enc.parameters()) +
-                                 list(self.dec.parameters()), lr=self.lr)
+                                list(self.dec.parameters()) + [self.xi],
+                                lr=self.lr)
 
     def export_examples(self):
         t = self.torch
@@ -260,37 +295,45 @@ class AutoencoderSINDy:
         """snapshots: (T, H, W, 2) velocity field stack."""
         t = self.torch
         T, h, w, _ = snapshots.shape
+        self.dt = float(dt)
         self._build(h, w)
-        X = t.tensor(snapshots.reshape(T, -1), dtype=t.float32, device=self.device)
+        flat = np.asarray(snapshots, np.float32).reshape(T, -1)
+        self._x_mean = flat.mean(axis=0)
+        self._x_std = float(flat.std()) + 1e-8
+        X = t.tensor((flat - self._x_mean) / self._x_std,
+                     dtype=t.float32, device=self.device)
         loss_history = []
         for ep in range(self.epochs):
             z = self.enc(X)
             x_hat = self.dec(z)
-            z_dot = (z[1:] - z[:-1]) / dt
-            z_mid = z[:-1]
             recon_loss = t.mean((x_hat - X) ** 2)
-            z_pred = z_mid + self._latent_step(z_mid, z_dot)
-            x_pred = self.dec(z_pred)
+            # latent time derivative (finite differences) vs SINDy model
+            z_dot_fd = (z[1:] - z[:-1]) / self.dt
+            z_dot_model = self._theta_torch(z[:-1]) @ self.xi
+            sindy_loss = t.mean((z_dot_model - z_dot_fd) ** 2)
+            # decode a forward Euler step of the *learned* dynamics
+            x_pred = self.dec(z[:-1] + self.dt * z_dot_model)
             pred_loss = t.mean((x_pred - X[1:]) ** 2)
-            loss = recon_loss + 0.1 * pred_loss
+            l1 = t.mean(t.abs(self.xi))
+            loss = recon_loss + 0.05 * sindy_loss + 0.1 * pred_loss + 1e-4 * l1
             self.opt.zero_grad()
             loss.backward()
             self.opt.step()
             loss_history.append(float(loss.detach().cpu()))
             if callback is not None:
                 callback(ep, self.epochs, loss_history[-1])
+        # final sparse identification on the learned latent trajectory
         with t.no_grad():
             z = self.enc(X).cpu().numpy()
-        z_dot = (z[1:] - z[:-1]) / dt
-        self.sindy_coef = self._stlsq(z[:-1], z_dot, threshold=self.threshold)
-        return {"recon_loss": float(loss.detach().cpu()), "loss_history": loss_history}
+        z_dot = (z[1:] - z[:-1]) / self.dt
+        self.sindy_coef = self._stlsq(self._theta_np(z[:-1]), z_dot,
+                                      threshold=self.threshold)
+        return {"recon_loss": float(recon_loss.detach().cpu()),
+                "loss_history": loss_history}
 
-    def _latent_step(self, z, z_dot):
-        return z_dot  # identity placeholder; real SINDy step uses learned coef
-
-    def _stlsq(self, Z, Zdot, threshold=0.05):
+    def _stlsq(self, Theta, Zdot, threshold=0.05):
         """Simple thresholded least squares (STLSQ) on numpy arrays."""
-        coef, _ = np.linalg.lstsq(Z, Zdot, rcond=None)[:2]
+        coef, _ = np.linalg.lstsq(Theta, Zdot, rcond=None)[:2]
         for _ in range(10):
             small = np.abs(coef) < threshold
             coef[small] = 0
@@ -298,18 +341,34 @@ class AutoencoderSINDy:
                 big = ~small[:, j]
                 if np.any(big):
                     coef[big, j], _ = np.linalg.lstsq(
-                        Z[:, big], Zdot[:, j], rcond=None)[:2]
+                        Theta[:, big], Zdot[:, j], rcond=None)[:2]
         return coef
 
-    def predict_trajectory(self, n_steps):
+    def predict_trajectory(self, n_steps, x0: Optional[np.ndarray] = None):
+        """Integrate the identified latent dynamics and decode each step.
+
+        x0 : optional (H, W, 2) starting snapshot; it is encoded to seed the
+            latent state. Without it the trajectory starts at the origin.
+        Returns (n_steps, H*W*2) denormalised snapshots.
+        """
+        if self.sindy_coef is None:
+            raise RuntimeError("Call fit() before predict_trajectory().")
         t = self.torch
         with t.no_grad():
-            z0 = t.zeros(self.latent_dim, device=self.device)
-            z = z0
+            if x0 is not None:
+                xn = (np.asarray(x0, np.float32).reshape(1, -1)
+                      - self._x_mean) / self._x_std
+                z = self.enc(t.tensor(xn, dtype=t.float32,
+                                      device=self.device)).cpu().numpy()[0]
+            else:
+                z = np.zeros(self.latent_dim, np.float32)
             traj = []
             for _ in range(n_steps):
-                traj.append(self.dec(z).cpu().numpy())
-                z = z + self._latent_step(z, z) * 0
+                xr = self.dec(t.tensor(z[None], dtype=t.float32,
+                                       device=self.device)).cpu().numpy()[0]
+                traj.append(xr * self._x_std + self._x_mean)
+                z = z + self.dt * (self._theta_np(z[None].astype(np.float32))
+                                   @ self.sindy_coef)[0]
         return np.stack(traj)
 
 
@@ -335,6 +394,7 @@ class FNO2D:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.net = None
         self._in_ch = self._h = self._w = None
+        self._scale = 1.0
 
     def _build(self, in_ch, out_ch):
         t, nn = self.torch, self.nn
@@ -343,23 +403,53 @@ class FNO2D:
             def __init__(self, in_ch, out_ch, modes):
                 super().__init__()
                 self.modes = modes
-                self.scale = 1 / (in_ch * out_ch)
-                self.w = nn.Parameter(self.scale * t.rand(in_ch, out_ch, modes, modes, dtype=t.cfloat))
+                scale = 1 / (in_ch * out_ch)
+                # separate weights for the positive- and negative-frequency
+                # blocks along the (full-FFT) height axis
+                self.w_pos = nn.Parameter(
+                    scale * t.rand(in_ch, out_ch, modes, modes, dtype=t.cfloat))
+                self.w_neg = nn.Parameter(
+                    scale * t.rand(in_ch, out_ch, modes, modes, dtype=t.cfloat))
 
             def forward(self, x):
                 b, c, h, w = x.shape
                 ft = t.fft.rfft2(x)
-                m = min(self.modes, h // 2, ft.shape[-2])
-                out_ft = t.zeros(b, self.w.shape[1], h, ft.shape[-1], dtype=t.cfloat, device=x.device)
-                out_ft[:, :, :m, :m] = t.einsum("bixy,ioxy->boxy", ft[:, :, :m, :m], self.w[:, :, :m, :m])
+                mw = min(self.modes, ft.shape[-1])
+                mh_pos = min(self.modes, (h + 1) // 2)
+                mh_neg = min(self.modes, h - mh_pos)
+                out_ft = t.zeros(b, self.w_pos.shape[1], h, ft.shape[-1],
+                                 dtype=t.cfloat, device=x.device)
+                out_ft[:, :, :mh_pos, :mw] = t.einsum(
+                    "bixy,ioxy->boxy", ft[:, :, :mh_pos, :mw],
+                    self.w_pos[:, :, :mh_pos, :mw])
+                if mh_neg > 0:
+                    out_ft[:, :, -mh_neg:, :mw] = t.einsum(
+                        "bixy,ioxy->boxy", ft[:, :, -mh_neg:, :mw],
+                        self.w_neg[:, :, :mh_neg, :mw])
                 return t.fft.irfft2(out_ft, s=(h, w))
 
-        layers = [nn.Conv2d(in_ch, self.width, 1)]
-        for _ in range(self.n_layers):
-            layers += [SpectralConv2d(self.width, self.width, self.modes),
-                       nn.Conv2d(self.width, self.width, 1)]
-        layers += [nn.Conv2d(self.width, out_ch, 1)]
-        self.net = nn.Sequential(*layers).to(self.device)
+        modes, width, n_layers = self.modes, self.width, self.n_layers
+
+        class FNONet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.lift = nn.Conv2d(in_ch, width, 1)
+                self.spectral = nn.ModuleList(
+                    [SpectralConv2d(width, width, modes) for _ in range(n_layers)])
+                self.pointwise = nn.ModuleList(
+                    [nn.Conv2d(width, width, 1) for _ in range(n_layers)])
+                self.act = nn.GELU()
+                self.proj = nn.Conv2d(width, out_ch, 1)
+
+            def forward(self, x):
+                x = self.lift(x)
+                last = len(self.spectral) - 1
+                for i, (sp, pw) in enumerate(zip(self.spectral, self.pointwise)):
+                    y = sp(x) + pw(x)
+                    x = self.act(y) if i < last else y
+                return self.proj(x)
+
+        self.net = FNONet().to(self.device)
         self.opt = t.optim.Adam(self.net.parameters(), lr=self.lr)
 
     def export_examples(self):
@@ -368,29 +458,54 @@ class FNO2D:
             return {"net": t.randn(1, self._in_ch, self._h, self._w, device=self.device)}
         return {}
 
-    def fit(self, X, Y, epochs=20, callback=None):
+    def fit(self, X, Y, epochs=20, batch_size=8, val_frac=0.2, callback=None):
         t = self.torch
-        X = t.tensor(X, dtype=t.float32, device=self.device)
-        Y = t.tensor(Y, dtype=t.float32, device=self.device)
+        X = np.asarray(X, np.float32)
+        Y = np.asarray(Y, np.float32)
+        self._scale = float(X.std()) + 1e-8
         self._in_ch, self._h, self._w = X.shape[1], X.shape[2], X.shape[3]
         if self.net is None:
             self._build(X.shape[1], Y.shape[1])
-        loss_history = []
+        n = X.shape[0]
+        n_val = int(n * val_frac) if n >= 5 else 0
+        perm = np.random.permutation(n)
+        tr_idx, va_idx = perm[n_val:], perm[:n_val]
+        Xt = t.tensor(X / self._scale, dtype=t.float32, device=self.device)
+        Yt = t.tensor(Y / self._scale, dtype=t.float32, device=self.device)
+        loss_history, val_history = [], []
+        val_loss = None
         for ep in range(epochs):
-            pred = self.net(X)
-            loss = t.mean((pred - Y) ** 2)
-            self.opt.zero_grad()
-            loss.backward()
-            self.opt.step()
-            loss_history.append(float(loss.detach().cpu()))
+            ep_perm = tr_idx[np.random.permutation(len(tr_idx))]
+            ep_losses = []
+            for b0 in range(0, len(ep_perm), batch_size):
+                sel = ep_perm[b0:b0 + batch_size]
+                pred = self.net(Xt[sel])
+                loss = t.mean((pred - Yt[sel]) ** 2)
+                self.opt.zero_grad()
+                loss.backward()
+                self.opt.step()
+                ep_losses.append(float(loss.detach().cpu()))
+            loss_history.append(float(np.mean(ep_losses)))
+            if n_val:
+                with t.no_grad():
+                    val_loss = float(t.mean(
+                        (self.net(Xt[va_idx]) - Yt[va_idx]) ** 2).cpu())
+                val_history.append(val_loss)
             if callback is not None:
                 callback(ep, epochs, loss_history[-1])
-        return {"loss": float(loss.detach().cpu()), "loss_history": loss_history}
+        return {"loss": loss_history[-1], "loss_history": loss_history,
+                "val_loss": val_loss, "val_history": val_history}
 
-    def predict(self, X):
+    def predict(self, X, batch_size=8):
         t = self.torch
+        X = np.asarray(X, np.float32) / self._scale
+        outs = []
         with t.no_grad():
-            return self.net(t.tensor(X, dtype=t.float32, device=self.device)).cpu().numpy()
+            for b0 in range(0, X.shape[0], batch_size):
+                xb = t.tensor(X[b0:b0 + batch_size], dtype=t.float32,
+                              device=self.device)
+                outs.append(self.net(xb).cpu().numpy())
+        return np.concatenate(outs, axis=0) * self._scale
 
 
 # =====================================================================
@@ -398,60 +513,96 @@ class FNO2D:
 # =====================================================================
 class DeepONet:
     """Branch-trunk operator network. Branch encodes the input function
-    evaluated at sensors; trunk encodes the query coordinates."""
+    evaluated at sensors; trunk encodes the query coordinates. Supports
+    ``out_dim`` outputs (e.g. 2 for a (u, v) velocity field)."""
 
-    def __init__(self, n_sensors=100, trunk_in=2, hidden=64, lr=1e-3,
-                 device: Optional[str] = None):
+    def __init__(self, n_sensors=100, trunk_in=2, hidden=64, out_dim=1,
+                 lr=1e-3, device: Optional[str] = None):
         torch, nn = _require_torch()
         self.torch = torch
         self.nn = nn
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.n_sensors = n_sensors
+        self.out_dim = out_dim
         self._trunk_in = trunk_in
+        self._hidden = hidden
         self.branch = nn.Sequential(nn.Linear(n_sensors, hidden), nn.Tanh(),
-                                    nn.Linear(hidden, hidden)).to(self.device)
+                                    nn.Linear(hidden, hidden), nn.Tanh(),
+                                    nn.Linear(hidden, hidden * out_dim)).to(self.device)
         self.trunk = nn.Sequential(nn.Linear(trunk_in, hidden), nn.Tanh(),
+                                   nn.Linear(hidden, hidden), nn.Tanh(),
                                    nn.Linear(hidden, hidden)).to(self.device)
+        self.bias = torch.nn.Parameter(torch.zeros(out_dim, device=self.device))
         self.opt = torch.optim.Adam(list(self.branch.parameters()) +
-                                    list(self.trunk.parameters()), lr=lr)
+                                    list(self.trunk.parameters()) + [self.bias],
+                                    lr=lr)
+        self._u_scale = 1.0
+        self._s_scale = 1.0
 
     def export_examples(self):
         t = self.torch
         return {"branch": t.randn(1, self.n_sensors, device=self.device),
                 "trunk": t.randn(1, self._trunk_in, device=self.device)}
 
-    def fit(self, U_sensors, Y_query, S_target, epochs=50, callback=None):
+    def _combine(self, b, k):
+        # b: (N, hidden*out_dim) -> (N, out_dim, hidden); k: (N, hidden)
         t = self.torch
-        U = t.tensor(U_sensors, dtype=t.float32, device=self.device)
+        b = b.reshape(b.shape[0], self.out_dim, self._hidden)
+        return t.einsum("noh,nh->no", b, k) + self.bias
+
+    def fit(self, U_sensors, Y_query, S_target, epochs=50, batch_size=4096,
+            callback=None):
+        t = self.torch
+        U_sensors = np.asarray(U_sensors, np.float32)
+        S_target = np.asarray(S_target, np.float32)
+        self._u_scale = float(np.abs(U_sensors).std()) + 1e-8
+        self._s_scale = float(np.abs(S_target).std()) + 1e-8
+        U = t.tensor(U_sensors / self._u_scale, dtype=t.float32, device=self.device)
         Y = t.tensor(Y_query, dtype=t.float32, device=self.device)
-        S = t.tensor(S_target, dtype=t.float32, device=self.device)
+        S = t.tensor(S_target / self._s_scale, dtype=t.float32, device=self.device)
+        n = U.shape[0]
         loss_history = []
         for ep in range(epochs):
-            b = self.branch(U)
-            k = self.trunk(Y)
-            pred = (b * k).sum(-1, keepdim=True)
-            loss = t.mean((pred - S) ** 2)
-            self.opt.zero_grad()
-            loss.backward()
-            self.opt.step()
-            loss_history.append(float(loss.detach().cpu()))
+            perm = np.random.permutation(n)
+            ep_losses = []
+            for b0 in range(0, n, batch_size):
+                sel = perm[b0:b0 + batch_size]
+                pred = self._combine(self.branch(U[sel]), self.trunk(Y[sel]))
+                loss = t.mean((pred - S[sel]) ** 2)
+                self.opt.zero_grad()
+                loss.backward()
+                self.opt.step()
+                ep_losses.append(float(loss.detach().cpu()))
+            loss_history.append(float(np.mean(ep_losses)))
             if callback is not None:
                 callback(ep, epochs, loss_history[-1])
-        return {"loss": float(loss.detach().cpu()), "loss_history": loss_history}
+        return {"loss": loss_history[-1], "loss_history": loss_history}
 
-    def predict(self, U_sensors, Y_query):
+    def predict(self, U_sensors, Y_query, batch_size=8192):
         t = self.torch
+        U_sensors = np.asarray(U_sensors, np.float32) / self._u_scale
+        Y_query = np.asarray(Y_query, np.float32)
+        outs = []
         with t.no_grad():
-            b = self.branch(t.tensor(U_sensors, dtype=t.float32, device=self.device))
-            k = self.trunk(t.tensor(Y_query, dtype=t.float32, device=self.device))
-            return (b * k).sum(-1, keepdim=True).cpu().numpy()
+            for b0 in range(0, U_sensors.shape[0], batch_size):
+                b = self.branch(t.tensor(U_sensors[b0:b0 + batch_size],
+                                         dtype=t.float32, device=self.device))
+                k = self.trunk(t.tensor(Y_query[b0:b0 + batch_size],
+                                        dtype=t.float32, device=self.device))
+                outs.append(self._combine(b, k).cpu().numpy())
+        return np.concatenate(outs, axis=0) * self._s_scale
 
 
 # =====================================================================
 #  ConvLSTM spatiotemporal model
 # =====================================================================
 class ConvLSTMSeq:
-    """A single-layer ConvLSTM for spatiotemporal velocity-field prediction."""
+    """A single-layer ConvLSTM for spatiotemporal velocity-field prediction.
+
+    The cell is unrolled over the time axis (truncated BPTT) so the hidden
+    state genuinely carries temporal context; after feeding frame ``t`` the
+    output head predicts frame ``t + horizon``.
+    """
 
     def __init__(self, in_ch=2, hidden=16, kernel=5, lr=1e-3, epochs=20,
                  device: Optional[str] = None):
@@ -467,6 +618,7 @@ class ConvLSTMSeq:
         self.cell = None
         self.conv_out = None
         self._h = self._w = None
+        self._scale = 1.0
 
     def _build(self, h, w):
         t, nn = self.torch, self.nn
@@ -503,30 +655,91 @@ class ConvLSTMSeq:
             "conv_out": t.randn(1, self.hidden, self._h, self._w, device=self.device),
         }
 
-    def fit(self, seq, horizon=1, callback=None):
-        """seq: (T, H, W, 2). Predicts `horizon` steps ahead."""
+    def fit(self, seq, horizon=1, tbptt=20, callback=None):
+        """seq: (T, H, W, 2). Unrolls the cell over time; after seeing frame
+        ``t`` the model is trained to predict frame ``t + horizon``.
+        Gradients are truncated every ``tbptt`` steps."""
         t = self.torch
+        seq = np.asarray(seq, np.float32)
         T, h, w, _ = seq.shape
+        if T <= horizon:
+            raise ValueError("sequence too short for the requested horizon")
         self._h, self._w = h, w
+        self._scale = float(seq.std()) + 1e-8
         if self.cell is None:
             self._build(h, w)
-        X = t.tensor(seq[:-horizon], dtype=t.float32, device=self.device).permute(0, 3, 1, 2)
-        Y = t.tensor(seq[horizon:], dtype=t.float32, device=self.device).permute(0, 3, 1, 2)
+        X = t.tensor(seq / self._scale, dtype=t.float32,
+                     device=self.device).permute(0, 3, 1, 2)
+        n_steps = T - horizon
         loss_history = []
         for ep in range(self.epochs):
-            b = X.shape[0]
-            hst = t.zeros(b, self.hidden, h, w, device=self.device)
-            cst = t.zeros(b, self.hidden, h, w, device=self.device)
-            hst, cst = self.cell(X, hst, cst)
-            pred = self.conv_out(hst)
-            loss = t.mean((pred - Y) ** 2)
+            hst = t.zeros(1, self.hidden, h, w, device=self.device)
+            cst = t.zeros(1, self.hidden, h, w, device=self.device)
             self.opt.zero_grad()
-            loss.backward()
-            self.opt.step()
-            loss_history.append(float(loss.detach().cpu()))
+            chunk_losses = []
+            step_losses = []
+            for i in range(n_steps):
+                hst, cst = self.cell(X[i:i + 1], hst, cst)
+                pred = self.conv_out(hst)
+                loss_i = t.mean((pred - X[i + horizon:i + horizon + 1]) ** 2)
+                chunk_losses.append(loss_i)
+                step_losses.append(float(loss_i.detach().cpu()))
+                if len(chunk_losses) == tbptt or i == n_steps - 1:
+                    (t.stack(chunk_losses).mean()).backward()
+                    self.opt.step()
+                    self.opt.zero_grad()
+                    hst = hst.detach()
+                    cst = cst.detach()
+                    chunk_losses = []
+            loss_history.append(float(np.mean(step_losses)))
             if callback is not None:
                 callback(ep, self.epochs, loss_history[-1])
-        return {"loss": float(loss.detach().cpu()), "loss_history": loss_history}
+        return {"loss": loss_history[-1], "loss_history": loss_history}
+
+    def predict_sequence(self, seq, horizon=1):
+        """Teacher-forced one-step-ahead predictions.
+
+        Feeds the true frames of ``seq`` (T, H, W, 2) through the cell and
+        returns (T - horizon, H, W, 2) where output ``i`` is the model's
+        prediction of ``seq[i + horizon]``.
+        """
+        t = self.torch
+        seq = np.asarray(seq, np.float32)
+        T, h, w, _ = seq.shape
+        X = t.tensor(seq / self._scale, dtype=t.float32,
+                     device=self.device).permute(0, 3, 1, 2)
+        preds = []
+        with t.no_grad():
+            hst = t.zeros(1, self.hidden, h, w, device=self.device)
+            cst = t.zeros(1, self.hidden, h, w, device=self.device)
+            for i in range(T - horizon):
+                hst, cst = self.cell(X[i:i + 1], hst, cst)
+                preds.append(self.conv_out(hst)[0].permute(1, 2, 0).cpu().numpy())
+        return np.stack(preds) * self._scale
+
+    def predict(self, seq, n_steps=1):
+        """Warm up on ``seq`` (T, H, W, 2) then forecast autoregressively.
+
+        Each iteration advances ``horizon`` frames (the horizon used in
+        ``fit``). Returns (n_steps, H, W, 2).
+        """
+        t = self.torch
+        seq = np.asarray(seq, np.float32)
+        T, h, w, _ = seq.shape
+        X = t.tensor(seq / self._scale, dtype=t.float32,
+                     device=self.device).permute(0, 3, 1, 2)
+        preds = []
+        with t.no_grad():
+            hst = t.zeros(1, self.hidden, h, w, device=self.device)
+            cst = t.zeros(1, self.hidden, h, w, device=self.device)
+            for i in range(T):
+                hst, cst = self.cell(X[i:i + 1], hst, cst)
+            x = self.conv_out(hst)
+            for _ in range(n_steps):
+                preds.append(x[0].permute(1, 2, 0).cpu().numpy())
+                hst, cst = self.cell(x, hst, cst)
+                x = self.conv_out(hst)
+        return np.stack(preds) * self._scale
 
 
 # =====================================================================
@@ -548,6 +761,8 @@ class FlowVAE:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.enc = self.dec = self.opt = None
         self._dim = None
+        self._x_mean = None
+        self._x_std = 1.0
 
     def _build(self, dim):
         t, nn = self.torch, self.nn
@@ -567,29 +782,58 @@ class FlowVAE:
             ex["enc"] = t.randn(1, self._dim, device=self.device)
         return ex
 
-    def fit(self, snapshots, callback=None):
+    def fit(self, snapshots, batch_size=32, callback=None):
         t = self.torch
-        dim = snapshots.shape[1]
+        snapshots = np.asarray(snapshots, np.float32)
+        n, dim = snapshots.shape
         self._build(dim)
-        X = t.tensor(snapshots, dtype=t.float32, device=self.device)
+        self._x_mean = snapshots.mean(axis=0)
+        self._x_std = float(snapshots.std()) + 1e-8
+        X = t.tensor((snapshots - self._x_mean) / self._x_std,
+                     dtype=t.float32, device=self.device)
         loss_history = []
+        recon = kld = None
         for ep in range(self.epochs):
-            pq = self.enc(X)
-            mu, logvar = pq[..., :self.latent_dim], pq[..., self.latent_dim:]
-            std = t.exp(0.5 * logvar)
-            z = mu + std * t.randn_like(std)
-            xhat = self.dec(z)
-            recon = t.mean((xhat - X) ** 2)
-            kld = -0.5 * t.mean(1 + logvar - mu.pow(2) - logvar.exp())
-            loss = recon + self.beta * kld
-            self.opt.zero_grad()
-            loss.backward()
-            self.opt.step()
-            loss_history.append(float(loss.detach().cpu()))
+            perm = np.random.permutation(n)
+            ep_losses = []
+            for b0 in range(0, n, batch_size):
+                xb = X[perm[b0:b0 + batch_size]]
+                pq = self.enc(xb)
+                mu, logvar = pq[..., :self.latent_dim], pq[..., self.latent_dim:]
+                std = t.exp(0.5 * logvar)
+                z = mu + std * t.randn_like(std)
+                xhat = self.dec(z)
+                recon = t.mean((xhat - xb) ** 2)
+                kld = -0.5 * t.mean(1 + logvar - mu.pow(2) - logvar.exp())
+                loss = recon + self.beta * kld
+                self.opt.zero_grad()
+                loss.backward()
+                self.opt.step()
+                ep_losses.append(float(loss.detach().cpu()))
+            loss_history.append(float(np.mean(ep_losses)))
             if callback is not None:
                 callback(ep, self.epochs, loss_history[-1])
         return {"recon": float(recon.detach().cpu()), "kld": float(kld.detach().cpu()),
                 "loss_history": loss_history}
+
+    def reconstruct(self, snapshots) -> np.ndarray:
+        """Deterministic reconstruction (decode the posterior mean)."""
+        t = self.torch
+        snapshots = np.asarray(snapshots, np.float32)
+        xn = (snapshots - self._x_mean) / self._x_std
+        with t.no_grad():
+            pq = self.enc(t.tensor(xn, dtype=t.float32, device=self.device))
+            mu = pq[..., :self.latent_dim]
+            xhat = self.dec(mu).cpu().numpy()
+        return xhat * self._x_std + self._x_mean
+
+    def sample(self, n: int) -> np.ndarray:
+        """Draw ``n`` samples from the prior and decode them."""
+        t = self.torch
+        with t.no_grad():
+            z = t.randn(n, self.latent_dim, device=self.device)
+            xhat = self.dec(z).cpu().numpy()
+        return xhat * self._x_std + self._x_mean
 
 
 # =====================================================================
@@ -605,16 +849,32 @@ def ensemble_uncertainty(predict_fns, X, n_models: int):
 
 
 def mc_dropout_uncertainty(model, X, n_passes: int = 20):
-    """Monte-Carlo dropout uncertainty for a torch model with dropout layers."""
-    torch, _ = _require_torch()
+    """Monte-Carlo dropout uncertainty for a torch model with dropout layers.
+
+    Only dropout modules are switched to train mode (BatchNorm etc. keep
+    their eval behaviour), and the input is moved to the model's device.
+    The model must contain ``nn.Dropout``-family layers for the returned
+    std to be non-zero.
+    """
+    torch, nn = _require_torch()
+    device = next(model.parameters()).device
+    X = torch.tensor(np.asarray(X, np.float32), dtype=torch.float32,
+                     device=device)
     was_training = model.training
-    model.train()  # enable dropout
+    model.eval()
+    dropouts = [m for m in model.modules()
+                if isinstance(m, (nn.Dropout, nn.Dropout1d,
+                                  nn.Dropout2d, nn.Dropout3d))]
+    if not dropouts:
+        log.warning("mc_dropout_uncertainty: model has no dropout layers; "
+                    "the returned std will be zero.")
+    for m in dropouts:
+        m.train()
     preds = []
     with torch.no_grad():
         for _ in range(n_passes):
-            preds.append(model(torch.tensor(X, dtype=torch.float32)).cpu().numpy())
-    if not was_training:
-        model.eval()
+            preds.append(model(X).cpu().numpy())
+    model.train(was_training)
     preds = np.stack(preds, axis=0)
     return preds.mean(axis=0), preds.std(axis=0)
 
@@ -623,8 +883,11 @@ def mc_dropout_uncertainty(model, X, n_passes: int = 20):
 #  Generative stubs (GAN / diffusion)
 # =====================================================================
 class FlowGAN:
-    """Minimal GAN stub for flow-field synthesis. Provides a generator /
-    discriminator scaffold; full training is left to the user."""
+    """Minimal dense GAN for flow-field synthesis.
+
+    The generator maps noise to a full flattened flow snapshot; the networks
+    are built lazily from the data dimension on the first ``fit`` call.
+    """
 
     def __init__(self, noise_dim=32, hidden=128, lr=2e-4,
                  device: Optional[str] = None):
@@ -633,50 +896,80 @@ class FlowGAN:
         self.nn = nn
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.noise_dim = noise_dim
+        self.data_dim = None
         self._hidden = hidden
-        self.G = nn.Sequential(nn.Linear(noise_dim, hidden), nn.Tanh(),
+        self._lr = lr
+        self.G = self.D = self.optG = self.optD = None
+        self._x_mean = None
+        self._x_std = 1.0
+
+    def _build(self, data_dim):
+        t, nn = self.torch, self.nn
+        hidden = self._hidden
+        self.data_dim = data_dim
+        self.G = nn.Sequential(nn.Linear(self.noise_dim, hidden), nn.Tanh(),
                                nn.Linear(hidden, hidden), nn.Tanh(),
-                               nn.Linear(hidden, hidden)).to(self.device)
-        self.D = nn.Sequential(nn.Linear(hidden, hidden), nn.Tanh(),
-                               nn.Linear(hidden, 1), nn.Sigmoid()).to(self.device)
-        self.optG = torch.optim.Adam(self.G.parameters(), lr=lr, betas=(0.5, 0.999))
-        self.optD = torch.optim.Adam(self.D.parameters(), lr=lr, betas=(0.5, 0.999))
-        self.bce = nn.BCELoss()
+                               nn.Linear(hidden, data_dim)).to(self.device)
+        self.D = nn.Sequential(nn.Linear(data_dim, hidden), nn.LeakyReLU(0.2),
+                               nn.Linear(hidden, hidden), nn.LeakyReLU(0.2),
+                               nn.Linear(hidden, 1)).to(self.device)
+        self.optG = t.optim.Adam(self.G.parameters(), lr=self._lr, betas=(0.5, 0.999))
+        self.optD = t.optim.Adam(self.D.parameters(), lr=self._lr, betas=(0.5, 0.999))
+        self.bce = nn.BCEWithLogitsLoss()
 
     def export_examples(self):
         t = self.torch
-        return {"G": t.randn(1, self.noise_dim, device=self.device),
-                "D": t.randn(1, self._hidden, device=self.device)}
+        ex = {"G": t.randn(1, self.noise_dim, device=self.device)}
+        if self.data_dim:
+            ex["D"] = t.randn(1, self.data_dim, device=self.device)
+        return ex
 
-    def fit(self, real_samples, epochs=100, callback=None):
+    def fit(self, real_samples, epochs=100, batch_size=32, callback=None):
         t = self.torch
-        real = t.tensor(real_samples, dtype=t.float32, device=self.device)
-        bsz = real.shape[0]
+        real_samples = np.asarray(real_samples, np.float32)
+        n, dim = real_samples.shape
+        if self.G is None:
+            self._build(dim)
+        self._x_mean = real_samples.mean(axis=0)
+        self._x_std = float(real_samples.std()) + 1e-8
+        real = t.tensor((real_samples - self._x_mean) / self._x_std,
+                        dtype=t.float32, device=self.device)
         loss_history = []
+        lossD = lossG = None
         for ep in range(epochs):
-            # discriminator
-            z = t.randn(bsz, self.noise_dim, device=self.device)
-            fake = self.G(z)
-            d_real = self.D(real)
-            d_fake = self.D(fake.detach())
-            lossD = self.bce(d_real, t.ones_like(d_real)) + \
-                    self.bce(d_fake, t.zeros_like(d_fake))
-            self.optD.zero_grad(); lossD.backward(); self.optD.step()
-            # generator
-            d_fake = self.D(fake)
-            lossG = self.bce(d_fake, t.ones_like(d_fake))
-            self.optG.zero_grad(); lossG.backward(); self.optG.step()
-            loss_history.append(float(lossG.detach().cpu()))
+            perm = np.random.permutation(n)
+            g_losses = []
+            for b0 in range(0, n, batch_size):
+                rb = real[perm[b0:b0 + batch_size]]
+                bsz = rb.shape[0]
+                # discriminator
+                z = t.randn(bsz, self.noise_dim, device=self.device)
+                fake = self.G(z)
+                d_real = self.D(rb)
+                d_fake = self.D(fake.detach())
+                lossD = self.bce(d_real, t.ones_like(d_real)) + \
+                        self.bce(d_fake, t.zeros_like(d_fake))
+                self.optD.zero_grad(); lossD.backward(); self.optD.step()
+                # generator
+                d_fake = self.D(fake)
+                lossG = self.bce(d_fake, t.ones_like(d_fake))
+                self.optG.zero_grad(); lossG.backward(); self.optG.step()
+                g_losses.append(float(lossG.detach().cpu()))
+            loss_history.append(float(np.mean(g_losses)))
             if callback is not None:
                 callback(ep, epochs, loss_history[-1])
         return {"lossD": float(lossD.detach().cpu()), "lossG": float(lossG.detach().cpu()),
                 "loss_history": loss_history}
 
     def sample(self, n):
+        """Generate ``n`` flow snapshots of shape (n, data_dim), denormalised."""
+        if self.G is None:
+            raise RuntimeError("Call fit() before sample().")
         t = self.torch
         with t.no_grad():
             z = t.randn(n, self.noise_dim, device=self.device)
-            return self.G(z).cpu().numpy()
+            out = self.G(z).cpu().numpy()
+        return out * self._x_std + self._x_mean
 
 
 class DiffusionFlowStub:
@@ -721,33 +1014,45 @@ class GNNFlowStub:
 # =====================================================================
 #  Causal discovery helpers
 # =====================================================================
-def granger_causality(x: np.ndarray, y: np.ndarray, max_lag: int = 5) -> float:
+def granger_causality(x: np.ndarray, y: np.ndarray, max_lag: int = 5,
+                      return_pvalue: bool = False):
     """Granger-causality F-statistic of x -> y (univariate).
 
-    Compares AR(max_lag) on y alone vs AR(max_lag) on y + x. Returns the
-    F statistic; larger values indicate stronger causality.
+    Compares AR(max_lag) on y alone vs AR(max_lag) on y + x, both with an
+    intercept. Returns the F statistic (larger = stronger causality), or a
+    ``(F, p_value)`` tuple when ``return_pvalue`` is True.
     """
     n = len(y)
-    if n <= max_lag + 2:
-        return 0.0
-    # restricted model: y ~ y lags
+    n_obs = n - max_lag
+    df_num = max_lag
+    df_den = n_obs - (2 * max_lag + 1)
+    if df_den <= 0:
+        return (0.0, 1.0) if return_pvalue else 0.0
+    # restricted model: y ~ 1 + y lags
     Y = y[max_lag:]
-    R = np.column_stack([y[max_lag - k - 1:n - k - 1] for k in range(max_lag)])
+    ones = np.ones(n_obs)
+    R = np.column_stack([ones] + [y[max_lag - k - 1:n - k - 1]
+                                  for k in range(max_lag)])
     b_r, *_ = np.linalg.lstsq(R, Y, rcond=None)
     resid_r = Y - R @ b_r
     rss_r = np.sum(resid_r ** 2)
-    # unrestricted model: y ~ y lags + x lags
-    U = np.column_stack([R, np.column_stack(
-        [x[max_lag - k - 1:n - k - 1] for k in range(max_lag)])])
+    # unrestricted model: y ~ 1 + y lags + x lags
+    U = np.column_stack([R] + [x[max_lag - k - 1:n - k - 1]
+                               for k in range(max_lag)])
     b_u, *_ = np.linalg.lstsq(U, Y, rcond=None)
     resid_u = Y - U @ b_u
     rss_u = np.sum(resid_u ** 2)
-    df_num = max_lag
-    df_den = n - 2 * max_lag - 1
-    if rss_u <= 0 or df_den <= 0:
-        return 0.0
-    f = ((rss_r - rss_u) / df_num) / (rss_u / df_den)
-    return float(f)
+    if rss_u <= 0:
+        return (0.0, 1.0) if return_pvalue else 0.0
+    f = float(((rss_r - rss_u) / df_num) / (rss_u / df_den))
+    if not return_pvalue:
+        return f
+    try:
+        from scipy import stats
+        p = float(stats.f.sf(f, df_num, df_den))
+    except Exception:
+        p = float("nan")
+    return f, p
 
 
 def causal_sindy_summary(coef: np.ndarray, names: list[str]) -> dict:

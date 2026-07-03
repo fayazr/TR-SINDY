@@ -71,7 +71,8 @@ The app features a gold/cream Turbulence Realm brand identity matching the
 - **Optimizers**: STLSQ (default), SR3, FROLS, constrained SR3.
 - **Degree**: Polynomial degree 1–5.
 - **Threshold**: Sparsity threshold (0.001–1.0) — higher = sparser model.
-- **Divergence-free**: Enforce incompressibility (∇·u = 0).
+- **Divergence-free**: Enforce incompressibility (∇·u = 0) via Helmholtz
+  projection of the reconstructed field.
 - **Cross-validation**: k-fold CV with error reporting.
 - **Model comparison**: Try multiple libraries/optimizers side-by-side.
 - **Time-delay embedding**: For systems with hidden variables.
@@ -518,11 +519,25 @@ panel on the left and a matplotlib canvas on the right.
 Train machine-learning models (requires `pip install -e ".[ml]"`).
 
 Select a model from the dropdown, adjust hyperparameters in the parameter
-panel, and click **Train**. Training logs appear in the in-app log widget.
+panel, and click **Train**. Training runs on a background thread (v2.2) so
+the GUI stays responsive; the Train button is disabled while a run is in
+flight and training logs appear in the in-app log widget.
+
+> **v2.2 model improvements** — the ML models were substantially reworked:
+> PINN trains on multiple frames with real timestamps (so the PDE time
+> derivative is constrained by data); Autoencoder-SINDy learns the latent
+> SINDy coefficients jointly and actually drives `predict_trajectory`; FNO
+> gained a nonlinearity (parallel spectral + pointwise branches with GELU)
+> and reports a validation loss; ConvLSTM is unrolled over time with
+> truncated BPTT and produces real one-step-ahead forecasts; GAN outputs
+> full flow snapshots and the GUI shows the generated fields; DeepONet
+> trains across all frame pairs with randomly placed sensors. Inputs are
+> normalised and FNO/VAE/GAN/DeepONet train with mini-batches. See
+> [`CHANGELOG.md`](CHANGELOG.md) for the full list.
 
 | Model | Description | Key Hyperparameters |
 |-------|-------------|---------------------|
-| PINN | Physics-Informed NN with Navier-Stokes residuals | layers, epochs, lr |
+| PINN | Physics-Informed NN with Navier-Stokes residuals | layers, epochs, lr, n_frames |
 | Autoencoder-SINDy | Compressed latent-space SINDy | latent_dim, epochs |
 | FNO | Fourier Neural Operator | modes, width, epochs |
 | DeepONet | Deep Operator Network | depth, width, epochs |

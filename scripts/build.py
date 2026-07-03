@@ -31,7 +31,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD_DIR = os.path.join(ROOT, "build")
-DIST_DIR = os.path.join(ROOT, "dist")
+DIST_DIR = os.path.join(ROOT, "build", "dist")
+WORK_DIR = os.path.join(ROOT, "build", "pyinstaller_work")
 SPEC_FILE = os.path.join(ROOT, "TurbulenceRealmSINDy.spec")
 
 # Modules to exclude from the bundle (they bloat the build significantly)
@@ -44,6 +45,24 @@ EXCLUDES_BASE = [
     "nbconvert", "nbformat", "qtconsole", "jedi", "numba", "llvmlite",
     "sympy", "numexpr", "tables", "bokeh", "plotly", "dask",
     "sphinx", "pytest", "wx", "tkinter", "test",
+    "vtk",
+    "skimage", "skimage.io", "skimage.color", "skimage.transform",
+    "skimage.measure", "skimage.feature", "skimage.morphology",
+    "skimage.filters", "skimage.exposure", "skimage.restoration",
+    "skimage.data", "skimage.draw", "skimage.metrics",
+    "langchain", "langchain_community", "langchain_core",
+    "nltk", "astropy", "astropy_iers_data",
+    "sqlalchemy", "imageio", "pywt",
+    "lxml", "lxml.objectify", "cryptography",
+    "nvidia", "nvidia.nccl", "mako", "mako.codegen", "av",
+    "panel", "holoviews", "datashader", "param", "pyviz_comms",
+    "opentelemetry", "openai", "anthropic", "transformers",
+    "tokenizers", "sentence_transformers", "huggingface_hub",
+    "datasets", "accelerate", "peft", "diffusers", "safetensors",
+    "tiktoken", "chromadb", "pinecone", "faiss", "weaviate",
+    "pymilvus", "qdrant_client", "redis", "pymongo", "MySQLdb",
+    "psycopg2", "asyncpg", "aiomysql", "sqlmodel", "tortoise",
+    "beanie", "motor",
 ]
 
 # Hidden imports that PyInstaller can't auto-detect
@@ -65,11 +84,10 @@ HIDDEN_IMPORTS_ML = [
 
 
 def clean():
-    """Remove build/ and dist/ directories."""
-    for d in (BUILD_DIR, DIST_DIR):
-        if os.path.exists(d):
-            print(f"Cleaning {d} ...")
-            shutil.rmtree(d)
+    """Remove the build/ directory (covers dist and pyinstaller_work)."""
+    if os.path.exists(BUILD_DIR):
+        print(f"Cleaning {BUILD_DIR} ...")
+        shutil.rmtree(BUILD_DIR)
 
 
 def collect_data_files():
@@ -112,7 +130,12 @@ def build_pyinstaller(onefile: bool = False, with_ml: bool = False):
         f.write(spec_content)
     print(f"Generated {SPEC_FILE}")
 
-    cmd = [sys.executable, "-m", "PyInstaller", SPEC_FILE, "--noconfirm"]
+    cmd = [
+        sys.executable, "-m", "PyInstaller", SPEC_FILE,
+        "--noconfirm",
+        f"--distpath={DIST_DIR}",
+        f"--workpath={WORK_DIR}",
+    ]
     print(f"Running: {' '.join(cmd)}")
     subprocess.check_call(cmd, cwd=ROOT)
 

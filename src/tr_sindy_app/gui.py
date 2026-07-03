@@ -99,6 +99,30 @@ def _get_ml_models():
         _ml_models = _m
     return _ml_models
 
+
+class _MLTrainWorker(QtCore.QThread):
+    """Runs a training callable off the GUI thread.
+
+    The callable receives a progress callback ``(step, total, loss)`` whose
+    invocations are marshalled to the GUI thread via the ``progress`` signal.
+    """
+
+    progress = QtCore.pyqtSignal(int, int, float)
+    done = QtCore.pyqtSignal(object)
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self):
+        try:
+            res = self._fn(lambda step, total, loss: self.progress.emit(
+                int(step), int(total), float(loss)))
+            self.done.emit(res)
+        except Exception as e:  # surfaced in the in-app log
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
 COLORMAPS = ["turbo", "viridis", "plasma", "inferno", "magma", "cividis",
              "RdBu_r", "coolwarm", "jet", "gray"]
 
@@ -1030,8 +1054,12 @@ class FluidGui(QtWidgets.QMainWindow):
         self.ml_param_widgets[k]['lambda_data'].setRange(0.0, 100.0); self.ml_param_widgets[k]['lambda_data'].setValue(1.0)
         self.ml_param_widgets[k]['lambda_pde'] = self._add_param(k, "PDE loss weight:", QtWidgets.QDoubleSpinBox())
         self.ml_param_widgets[k]['lambda_pde'].setRange(0.0, 100.0); self.ml_param_widgets[k]['lambda_pde'].setValue(0.1)
-        self.ml_param_widgets[k]['frame'] = self._add_param(k, "Train on frame:", QtWidgets.QSpinBox())
-        self.ml_param_widgets[k]['frame'].setRange(1, 9999); self.ml_param_widgets[k]['frame'].setValue(1)
+        self.ml_param_widgets[k]['n_frames'] = self._add_param(k, "Frames to train on:", QtWidgets.QSpinBox())
+        self.ml_param_widgets[k]['n_frames'].setRange(2, 9999); self.ml_param_widgets[k]['n_frames'].setValue(5)
+        self.ml_param_widgets[k]['n_frames'].setToolTip(
+            "Frames sampled evenly across the video. More than one frame is "
+            "needed for the time derivative in the PDE residual to be "
+            "constrained by data.")
 
     def _build_ae_sindy_params(self):
         k = 'ae_sindy'
@@ -1416,10 +1444,15 @@ class FluidGui(QtWidgets.QMainWindow):
             QtWidgets.QApplication.processEvents()
         pred_mmap.flush()
         X_pred = np.zeros((n, h, w, 2), np.float32)
+        div_free = bool(self.sindy_result.get('divergence_free'))
         for f in range(n):
             seg = pred_mmap[f * h * w:(f + 1) * h * w]
             X_pred[f, ..., 0] = gaussian_filter(seg[:, 0].reshape(h, w), 0.8)
             X_pred[f, ..., 1] = gaussian_filter(seg[:, 1].reshape(h, w), 0.8)
+            if div_free:
+                X_pred[f, ..., 0], X_pred[f, ..., 1] = \
+                    _get_sindy_core().project_divergence_free(
+                        X_pred[f, ..., 0], X_pred[f, ..., 1])
             if f % max(n // 10, 1) == 0:
                 self.progress.setValue(80 + int(f / n * 20))
                 QtWidgets.QApplication.processEvents()
@@ -1875,6 +1908,42 @@ class FluidGui(QtWidgets.QMainWindow):
                 lines.append(f"{fmt}: {val}")
         return "\n".join(lines)
 
+    def _ml_run_async(self, work_fn, on_done, log_every=1):
+        """Run ``work_fn(progress_cb)`` in a background thread.
+
+        ``on_done(result)`` runs on the GUI thread when training finishes;
+        exceptions from either are shown in the in-app log. The Train button
+        is disabled while a run is in flight.
+        """
+        self.ml_run_btn.setEnabled(False)
+
+        def _prog(step, total, loss):
+            if step % max(log_every, 1) == 0 or step == total - 1:
+                self.ml_log.appendPlainText(
+                    f"  step {step + 1}/{total}  loss={loss:.4g}")
+            self.ml_progress.setValue(int((step + 1) / max(total, 1) * 100))
+
+        def _done(result):
+            self.ml_run_btn.setEnabled(True)
+            try:
+                on_done(result)
+            except Exception as e:
+                self._ml_log(f"error: {e}")
+                self.ml_progress.hide()
+
+        def _failed(msg):
+            self.ml_run_btn.setEnabled(True)
+            self._ml_log(f"error: {msg}")
+            self.ml_progress.hide()
+
+        worker = _MLTrainWorker(work_fn, self)
+        self._ml_worker = worker
+        worker.progress.connect(_prog)
+        worker.done.connect(_done)
+        worker.failed.connect(_failed)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
     def run_pinn(self):
         ml = _get_ml_models()
         if not ml.torch_available():
@@ -1890,39 +1959,59 @@ class FluidGui(QtWidgets.QMainWindow):
         lr = self._ml_param('pinn', 'lr')
         lam_data = self._ml_param('pinn', 'lambda_data')
         lam_pde = self._ml_param('pinn', 'lambda_pde')
-        frame_idx = min(self._ml_param('pinn', 'frame') - 1, n - 1)
+        n_frames = min(self._ml_param('pinn', 'n_frames'), n)
+        dt = 1.0 / self.of_result['FPS']
         self._ml_start_train(f"PINN (Navier-Stokes, {steps} steps, hidden={hidden}, layers={layers})")
-        self._ml_log(f"  ν={nu:.2e}  lr={lr:.2e}  λ_data={lam_data}  λ_pde={lam_pde}  frame={frame_idx+1}")
         try:
             import torch
             pinn = ml.PINNFlowNet(hidden=hidden, layers=layers, nu=nu, lr=lr,
                                   device=self._ml_device())
             dev = pinn.device
-            xs, ys = np.meshgrid(np.linspace(0, 1, w), np.linspace(0, 1, h))
-            ts = np.zeros_like(xs)
-            x = torch.tensor(xs.ravel(), dtype=torch.float32, device=dev)
-            y = torch.tensor(ys.ravel(), dtype=torch.float32, device=dev)
-            t = torch.tensor(ts.ravel(), dtype=torch.float32, device=dev)
-            ud = torch.tensor(u[frame_idx].ravel(), dtype=torch.float32, device=dev)
-            vd = torch.tensor(v[frame_idx].ravel(), dtype=torch.float32, device=dev)
-            log_every = max(1, steps // 20)
-            def cb(step, total, loss):
-                if step % log_every == 0 or step == total - 1:
-                    self._ml_log(f"  step {step}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((step + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = pinn.fit(x, y, t, ud, vd, steps=steps,
-                           lambda_data=lam_data, lambda_pde=lam_pde,
-                           log_every=1, callback=cb)
-            up, vp, pp = pinn.predict(x, y, t)
-            up = up.reshape(h, w); vp = vp.reshape(h, w); pp = pp.reshape(h, w)
-            self._ml_log(f"  final loss: {res['final_loss']:.4g}")
-            self._ml_finish("PINN", {
-                'u_pred': up, 'v_pred': vp, 'p_pred': pp,
-                'loss_history': res['loss_history'],
-                'actual_u': u[frame_idx], 'actual_v': v[frame_idx],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=pinn)
+            # sample several frames with their real timestamps so u_t is
+            # constrained by data (a single time slice under-determines it)
+            frames = np.unique(np.linspace(0, n - 1, n_frames).astype(int))
+            self._ml_log(f"  ν={nu:.2e}  lr={lr:.2e}  λ_data={lam_data}  "
+                         f"λ_pde={lam_pde}  frames={list(frames + 1)}")
+            xs, ys = np.meshgrid(np.linspace(0, 1, w, dtype=np.float32),
+                                 np.linspace(0, 1, h, dtype=np.float32))
+            xs_f = np.tile(xs.ravel(), len(frames))
+            ys_f = np.tile(ys.ravel(), len(frames))
+            ts_f = np.repeat(frames.astype(np.float32) * dt, h * w)
+            ud_f = np.concatenate([u[f].ravel() for f in frames])
+            vd_f = np.concatenate([v[f].ravel() for f in frames])
+            max_pts = 20000  # cap collocation points per autograd step
+            if xs_f.size > max_pts:
+                sel = np.random.permutation(xs_f.size)[:max_pts]
+                xs_f, ys_f, ts_f = xs_f[sel], ys_f[sel], ts_f[sel]
+                ud_f, vd_f = ud_f[sel], vd_f[sel]
+
+            def to(a):
+                return torch.tensor(a, dtype=torch.float32, device=dev)
+            x, y, t, ud, vd = map(to, (xs_f, ys_f, ts_f, ud_f, vd_f))
+            # full-grid query at the first trained frame, for visualisation
+            f0 = int(frames[0])
+            xq, yq = to(xs.ravel()), to(ys.ravel())
+            tq = to(np.full(h * w, f0 * dt, np.float32))
+
+            def work(cb):
+                res = pinn.fit(x, y, t, ud, vd, steps=steps,
+                               lambda_data=lam_data, lambda_pde=lam_pde,
+                               log_every=1, callback=cb)
+                up, vp, pp = pinn.predict(xq, yq, tq)
+                return res, up, vp, pp
+
+            def done(payload):
+                res, up, vp, pp = payload
+                up = up.reshape(h, w); vp = vp.reshape(h, w); pp = pp.reshape(h, w)
+                self._ml_log(f"  final loss: {res['final_loss']:.4g}")
+                self._ml_finish("PINN", {
+                    'u_pred': up, 'v_pred': vp, 'p_pred': pp,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u[f0], 'actual_v': v[f0],
+                    'n_frames': 1, 'h': h, 'w': w,
+                }, model_obj=pinn)
+
+            self._ml_run_async(work, done, log_every=max(1, steps // 20))
         except Exception as e:
             self._ml_log(f"PINN error: {e}"); self.ml_progress.hide()
 
@@ -1939,29 +2028,33 @@ class FluidGui(QtWidgets.QMainWindow):
         threshold = self._ml_param('ae_sindy', 'threshold')
         self._ml_start_train(f"Autoencoder-SINDy (latent={latent_dim}, epochs={epochs})")
         snap = np.stack([u, v], axis=-1)
+        dt = 1.0 / self.of_result['FPS']
         try:
             ae = ml.AutoencoderSINDy(latent_dim=latent_dim, epochs=epochs, lr=lr,
                                      threshold=threshold, device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = ae.fit(snap, dt=1.0 / self.of_result['FPS'], callback=cb)
-            self._ml_log(f"  recon loss: {res['recon_loss']:.4g}")
-            # reconstruct first frame as prediction
-            traj = ae.predict_trajectory(1)
-            if traj.ndim == 3:  # (1, dim)
-                recon = traj[0][:h*w*2].reshape(h, w, 2) if traj[0].size == h*w*2 else np.zeros((h,w,2))
-            else:
-                recon = traj[0, :h, :w, :] if traj.ndim == 4 else np.zeros((h, w, 2))
-            self._ml_finish("Autoencoder-SINDy", {
-                'u_pred': recon[..., 0], 'v_pred': recon[..., 1], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[0], 'actual_v': v[0],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=ae)
+
+            def work(cb):
+                res = ae.fit(snap, dt=dt, callback=cb)
+                # integrate the identified latent dynamics from frame 0
+                traj = ae.predict_trajectory(n, x0=snap[0])
+                return res, traj
+
+            def done(payload):
+                res, traj = payload
+                nnz = int(np.sum(np.abs(ae.sindy_coef) > 1e-10))
+                self._ml_log(f"  recon loss: {res['recon_loss']:.4g}")
+                self._ml_log(f"  latent SINDy: {nnz} active terms "
+                             f"(library size {ae.sindy_coef.shape[0]} × "
+                             f"{ae.sindy_coef.shape[1]})")
+                pred = traj.reshape(n, h, w, 2)
+                self._ml_finish("Autoencoder-SINDy", {
+                    'u_pred': pred[..., 0], 'v_pred': pred[..., 1], 'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u, 'actual_v': v,
+                    'n_frames': n, 'h': h, 'w': w,
+                }, model_obj=ae)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"AE-SINDy error: {e}"); self.ml_progress.hide()
 
@@ -1983,22 +2076,26 @@ class FluidGui(QtWidgets.QMainWindow):
             Y = np.stack([u[1:], v[1:]], axis=1)
             fno = ml.FNO2D(modes=modes, width=width, n_layers=n_layers, lr=lr,
                            device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = fno.fit(X, Y, epochs=epochs, callback=cb)
-            pred = fno.predict(X[:1])  # predict next frame from first
-            pred_2d = pred[0]  # (2, H, W)
-            self._ml_log(f"  final loss: {res['loss']:.4g}")
-            self._ml_finish("FNO", {
-                'u_pred': pred_2d[0], 'v_pred': pred_2d[1], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[1], 'actual_v': v[1],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=fno)
+
+            def work(cb):
+                res = fno.fit(X, Y, epochs=epochs, callback=cb)
+                pred = fno.predict(X)  # next-frame prediction for every frame
+                return res, pred
+
+            def done(payload):
+                res, pred = payload
+                msg = f"  final train loss: {res['loss']:.4g}"
+                if res.get('val_loss') is not None:
+                    msg += f"  val loss: {res['val_loss']:.4g}"
+                self._ml_log(msg)
+                self._ml_finish("FNO", {
+                    'u_pred': pred[:, 0], 'v_pred': pred[:, 1], 'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u[1:], 'actual_v': v[1:],
+                    'n_frames': n - 1, 'h': h, 'w': w,
+                }, model_obj=fno)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"FNO error: {e}"); self.ml_progress.hide()
 
@@ -2015,28 +2112,52 @@ class FluidGui(QtWidgets.QMainWindow):
         lr = self._ml_param('deeponet', 'lr')
         self._ml_start_train(f"DeepONet (sensors={n_sensors}, hidden={hidden}, epochs={epochs})")
         try:
+            if n < 2:
+                _warn(self, "Not enough frames",
+                      "DeepONet needs at least 2 frames."); return
             n_sens = min(n_sensors, h * w)
-            sensors = u.reshape(n, -1)[:, :n_sens]
+            # random (fixed) sensor locations spread over the whole field —
+            # the operator maps frame k at the sensors to frame k+1 anywhere
+            sensor_idx = np.random.choice(h * w, n_sens, replace=False)
             yy, xx = np.mgrid[0:h, 0:w]
-            Y = np.stack([xx.ravel(), yy.ravel()], axis=1).astype(np.float32) / max(h, w)
-            S = u[0].ravel()[:, None]
-            don = ml.DeepONet(n_sensors=n_sens, hidden=hidden, lr=lr,
-                              device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = don.fit(np.tile(sensors[0], (Y.shape[0], 1)), Y, S, epochs=epochs, callback=cb)
-            pred = don.predict(np.tile(sensors[0], (Y.shape[0], 1)), Y).ravel().reshape(h, w)
-            self._ml_log(f"  final loss: {res['loss']:.4g}")
-            self._ml_finish("DeepONet", {
-                'u_pred': pred, 'v_pred': v[0], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[0], 'actual_v': v[0],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=don)
+            coords = np.stack([xx.ravel(), yy.ravel()],
+                              axis=1).astype(np.float32) / max(h, w)
+            uf = u.reshape(n, -1); vf = v.reshape(n, -1)
+            q_per_frame = min(max(1, 50000 // max(n - 1, 1)), h * w)
+            U_list, Y_list, S_list = [], [], []
+            for k in range(n - 1):
+                q = np.random.choice(h * w, q_per_frame, replace=False)
+                sens = np.concatenate([uf[k, sensor_idx], vf[k, sensor_idx]])
+                U_list.append(np.tile(sens, (q_per_frame, 1)))
+                Y_list.append(coords[q])
+                S_list.append(np.stack([uf[k + 1, q], vf[k + 1, q]], axis=1))
+            U = np.concatenate(U_list).astype(np.float32)
+            Yq = np.concatenate(Y_list)
+            S = np.concatenate(S_list).astype(np.float32)
+            self._ml_log(f"  {n - 1} frame pairs × {q_per_frame} query points "
+                         f"= {U.shape[0]} training samples")
+            don = ml.DeepONet(n_sensors=2 * n_sens, hidden=hidden, out_dim=2,
+                              lr=lr, device=self._ml_device())
+
+            def work(cb):
+                res = don.fit(U, Yq, S, epochs=epochs, callback=cb)
+                # predict frame 1 from frame 0 on the full grid
+                sens0 = np.concatenate([uf[0, sensor_idx], vf[0, sensor_idx]])
+                pred = don.predict(np.tile(sens0, (h * w, 1)), coords)
+                return res, pred
+
+            def done(payload):
+                res, pred = payload
+                self._ml_log(f"  final loss: {res['loss']:.4g}")
+                self._ml_finish("DeepONet", {
+                    'u_pred': pred[:, 0].reshape(h, w),
+                    'v_pred': pred[:, 1].reshape(h, w), 'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u[1], 'actual_v': v[1],
+                    'n_frames': 1, 'h': h, 'w': w,
+                }, model_obj=don)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"DeepONet error: {e}"); self.ml_progress.hide()
 
@@ -2055,22 +2176,31 @@ class FluidGui(QtWidgets.QMainWindow):
         self._ml_start_train(f"ConvLSTM (hidden={hidden}, kernel={kernel}, epochs={epochs}, horizon={horizon})")
         seq = np.stack([u, v], axis=-1)
         try:
+            if n <= horizon:
+                _warn(self, "Not enough frames",
+                      f"Need more than {horizon} frames for horizon={horizon}.")
+                return
             m = ml.ConvLSTMSeq(hidden=hidden, kernel=kernel, epochs=epochs, lr=lr,
                                device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = m.fit(seq, horizon=horizon, callback=cb)
-            self._ml_log(f"  final loss: {res['loss']:.4g}")
-            self._ml_finish("ConvLSTM", {
-                'u_pred': u[0], 'v_pred': v[0], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[0], 'actual_v': v[0],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=m)
+
+            def work(cb):
+                res = m.fit(seq, horizon=horizon, callback=cb)
+                # one-step-ahead predictions across the whole sequence
+                preds = m.predict_sequence(seq, horizon=horizon)
+                return res, preds
+
+            def done(payload):
+                res, preds = payload
+                self._ml_log(f"  final loss: {res['loss']:.4g}")
+                self._ml_finish("ConvLSTM", {
+                    'u_pred': preds[..., 0], 'v_pred': preds[..., 1],
+                    'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u[horizon:], 'actual_v': v[horizon:],
+                    'n_frames': n - horizon, 'h': h, 'w': w,
+                }, model_obj=m)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"ConvLSTM error: {e}"); self.ml_progress.hide()
 
@@ -2091,20 +2221,24 @@ class FluidGui(QtWidgets.QMainWindow):
         try:
             vae = ml.FlowVAE(latent_dim=latent_dim, hidden=hidden, beta=beta, epochs=epochs,
                              lr=lr, device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  loss={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = vae.fit(snap, callback=cb)
-            self._ml_log(f"  recon={res['recon']:.4g}  kld={res['kld']:.4g}")
-            self._ml_finish("VAE", {
-                'u_pred': u[0], 'v_pred': v[0], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[0], 'actual_v': v[0],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=vae)
+
+            def work(cb):
+                res = vae.fit(snap, callback=cb)
+                recon = vae.reconstruct(snap).reshape(n, h, w, 2)
+                return res, recon
+
+            def done(payload):
+                res, recon = payload
+                self._ml_log(f"  recon={res['recon']:.4g}  kld={res['kld']:.4g}")
+                self._ml_finish("VAE", {
+                    'u_pred': recon[..., 0], 'v_pred': recon[..., 1],
+                    'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u, 'actual_v': v,
+                    'n_frames': n, 'h': h, 'w': w,
+                }, model_obj=vae)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"VAE error: {e}"); self.ml_progress.hide()
 
@@ -2115,43 +2249,52 @@ class FluidGui(QtWidgets.QMainWindow):
         subsample = self._ml_param('ensemble', 'subsample')
         total = self.sindy_result['total_points']
         X = np.memmap(self.sindy_result['X_optical_path'], np.float32, mode='r', shape=(total, 8))
+        Xdot = np.memmap(self.sindy_result['X_dot_optical_path'], np.float32,
+                         mode='r', shape=(total, 2))
         cfg = self._sindy_config()
         h = self.sindy_result['roi_h']; w = self.sindy_result['roi_w']
         n = self.sindy_result['n_frames']
+        dt = self.sindy_result['DT']
         self._ml_start_train(f"Ensemble ({n_models} models, subsample={subsample})")
-        preds = []
-        members = []
-        for k in range(n_models):
-            idx = np.random.default_rng(k).choice(total, min(total, subsample), replace=True)
-            fit = _get_sindy_core().fit_sindy(X[idx], np.memmap(self.sindy_result['X_dot_optical_path'],
-                np.float32, mode='r', shape=(total, 2))[idx], self.sindy_result['DT'], cfg)
-            members.append(fit["model"])
-            preds.append(lambda X, m=fit["model"]: _get_sindy_core().predict_sindy(m, X, flip=False))
-            self._ml_log(f"  model {k+1}/{n_models} fitted")
-            self.ml_progress.setValue(int((k + 1) / n_models * 100))
-            QtWidgets.QApplication.processEvents()
-        n_eval = min(total, subsample)
-        mean, std = _get_ml_models().ensemble_uncertainty(preds, X[:n_eval], n_models=n_models)
-        rmse = np.sqrt(np.mean(mean ** 2))
-        self._ml_log(f"  ensemble RMSE={rmse:.4g}  mean std={np.mean(std):.4g}")
-        # reshape to field for visualization
-        mean_field = mean[:h*w].reshape(h, w, 2) if mean.ndim == 2 else mean[:h*w].reshape(h, w)
-        std_field = std[:h*w].reshape(h, w, 2) if std.ndim == 2 else std[:h*w].reshape(h, w)
-        self._ml_finish("Ensemble", {
-            'u_pred': mean_field[..., 0] if mean_field.ndim == 3 else mean_field,
-            'v_pred': mean_field[..., 1] if mean_field.ndim == 3 else (
-                np.memmap(self.of_result['v_mmap_path'], np.float32, mode='r',
-                          shape=(n, h, w))[0] if self.of_result else np.zeros((h, w))),
-            'p_pred': std_field[..., 0] if std_field.ndim == 3 else std_field,
-            'loss_history': [],
-            'actual_u': np.memmap(self.of_result['u_mmap_path'], np.float32, mode='r',
-                                  shape=(n, h, w))[0] if self.of_result else np.zeros((h, w)),
-            'actual_v': np.memmap(self.of_result['v_mmap_path'], np.float32, mode='r',
-                                  shape=(n, h, w))[0] if self.of_result else np.zeros((h, w)),
-            'n_frames': 1, 'h': h, 'w': w,
-        }, model_obj=types.SimpleNamespace(
-            model_type="SINDyEnsemble", n_models=n_models,
-            subsample=subsample, members=members))
+        n_eval = min(total, max(subsample, h * w))
+
+        def work(cb):
+            sc = _get_sindy_core()
+            members, preds = [], []
+            for k in range(n_models):
+                idx = np.random.default_rng(k).choice(
+                    total, min(total, subsample), replace=True)
+                fit = sc.fit_sindy(X[idx], Xdot[idx], dt, cfg)
+                members.append(fit["model"])
+                preds.append(lambda A, m=fit["model"]:
+                             sc.predict_sindy(m, A, flip=False))
+                cb(k, n_models, 0.0)
+            mean, std = _get_ml_models().ensemble_uncertainty(
+                preds, X[:n_eval], n_models=n_models)
+            return members, mean, std
+
+        def done(payload):
+            members, mean, std = payload
+            rmse = float(np.sqrt(np.mean((mean - Xdot[:n_eval]) ** 2)))
+            self._ml_log(f"  ensemble RMSE vs actual derivatives={rmse:.4g}  "
+                         f"mean epistemic std={float(np.mean(std)):.4g}")
+            mean_field = mean[:h * w].reshape(h, w, 2)
+            std_field = std[:h * w].reshape(h, w, 2)
+            au = (np.memmap(self.of_result['u_mmap_path'], np.float32, mode='r',
+                            shape=(n, h, w))[0] if self.of_result else np.zeros((h, w)))
+            av = (np.memmap(self.of_result['v_mmap_path'], np.float32, mode='r',
+                            shape=(n, h, w))[0] if self.of_result else np.zeros((h, w)))
+            self._ml_finish("Ensemble", {
+                'u_pred': mean_field[..., 0], 'v_pred': mean_field[..., 1],
+                'p_pred': std_field[..., 0],
+                'loss_history': [],
+                'actual_u': au, 'actual_v': av,
+                'n_frames': 1, 'h': h, 'w': w,
+            }, model_obj=types.SimpleNamespace(
+                model_type="SINDyEnsemble", n_models=n_models,
+                subsample=subsample, members=members))
+
+        self._ml_run_async(work, done, log_every=1)
 
     def run_gan(self):
         ml = _get_ml_models()
@@ -2163,26 +2306,33 @@ class FluidGui(QtWidgets.QMainWindow):
         noise_dim = self._ml_param('gan', 'noise_dim')
         hidden = self._ml_param('gan', 'hidden')
         epochs = self._ml_param('gan', 'epochs')
+        n_samples = self._ml_param('gan', 'n_samples')
         lr = self._ml_param('gan', 'lr')
         self._ml_start_train(f"GAN (noise={noise_dim}, hidden={hidden}, epochs={epochs})")
-        samples = np.stack([u, v], axis=-1).reshape(n, -1)[:, :hidden]
+        # train on full flattened snapshots so generated samples are fields
+        samples = np.stack([u, v], axis=-1).reshape(n, -1)
         try:
             gan = ml.FlowGAN(noise_dim=noise_dim, hidden=hidden, lr=lr,
                              device=self._ml_device())
-            log_every = max(1, epochs // 20)
-            def cb(ep, total, loss):
-                if ep % log_every == 0 or ep == total - 1:
-                    self._ml_log(f"  epoch {ep}/{total}  lossG={loss:.4g}")
-                self.ml_progress.setValue(int((ep + 1) / total * 100))
-                QtWidgets.QApplication.processEvents()
-            res = gan.fit(samples, epochs=epochs, callback=cb)
-            self._ml_log(f"  lossD={res['lossD']:.4g}  lossG={res['lossG']:.4g}")
-            self._ml_finish("GAN", {
-                'u_pred': u[0], 'v_pred': v[0], 'p_pred': None,
-                'loss_history': res['loss_history'],
-                'actual_u': u[0], 'actual_v': v[0],
-                'n_frames': 1, 'h': h, 'w': w,
-            }, model_obj=gan)
+
+            def work(cb):
+                res = gan.fit(samples, epochs=epochs, callback=cb)
+                gen = gan.sample(n_samples).reshape(n_samples, h, w, 2)
+                return res, gen
+
+            def done(payload):
+                res, gen = payload
+                self._ml_log(f"  lossD={res['lossD']:.4g}  lossG={res['lossG']:.4g}")
+                self._ml_log(f"  generated {n_samples} synthetic fields "
+                             "(use the frame slider to browse them)")
+                self._ml_finish("GAN", {
+                    'u_pred': gen[..., 0], 'v_pred': gen[..., 1], 'p_pred': None,
+                    'loss_history': res['loss_history'],
+                    'actual_u': u[0], 'actual_v': v[0],
+                    'n_frames': n_samples, 'h': h, 'w': w,
+                }, model_obj=gan)
+
+            self._ml_run_async(work, done, log_every=max(1, epochs // 20))
         except Exception as e:
             self._ml_log(f"GAN error: {e}"); self.ml_progress.hide()
 
@@ -2193,8 +2343,14 @@ class FluidGui(QtWidgets.QMainWindow):
         max_lag = self._ml_param('causal', 'max_lag')
         self._ml_start_train(f"Causal / Granger (max_lag={max_lag})")
         cy, cx = h // 2, w // 2
-        f = _get_ml_models().granger_causality(u[:, cy, cx], v[:, cy, cx], max_lag=max_lag)
-        self._ml_log(f"Granger causality u->v at centre: F={f:.4g}")
+        ml = _get_ml_models()
+        f_uv, p_uv = ml.granger_causality(u[:, cy, cx], v[:, cy, cx],
+                                          max_lag=max_lag, return_pvalue=True)
+        f_vu, p_vu = ml.granger_causality(v[:, cy, cx], u[:, cy, cx],
+                                          max_lag=max_lag, return_pvalue=True)
+        self._ml_log(f"Granger causality at centre pixel ({cx}, {cy}):")
+        self._ml_log(f"  u -> v: F={f_uv:.4g}  p={p_uv:.3g}")
+        self._ml_log(f"  v -> u: F={f_vu:.4g}  p={p_vu:.3g}")
         if 'model' in self.sindy_result:
             try:
                 coef = np.asarray(self.sindy_result['model'].coefficients())
@@ -2232,6 +2388,11 @@ class FluidGui(QtWidgets.QMainWindow):
         self.ml_viz_fig.clear()
         h, w = p['h'], p['w']
 
+        def _frame(a):
+            """Select the current frame from a (T, H, W) stack; pass 2D through."""
+            a = np.asarray(a)
+            return a[min(frame_idx, a.shape[0] - 1)] if a.ndim == 3 else a
+
         if viz_type == 3:  # loss curve
             ax = self.ml_viz_fig.add_subplot(111)
             ax.set_facecolor(Theme.BG_BASE)
@@ -2252,8 +2413,8 @@ class FluidGui(QtWidgets.QMainWindow):
             step = max(h // 25, 2)
             ys = np.arange(0, h, step); xs = np.arange(0, w, step)
             xg, yg = np.meshgrid(xs, ys)
-            au = p['actual_u']; av = p['actual_v']
-            pu = p['u_pred']; pv = p['v_pred']
+            au = _frame(p['actual_u']); av = _frame(p['actual_v'])
+            pu = _frame(p['u_pred']); pv = _frame(p['v_pred'])
             for ax, field, title, color in (
                 (ax1, (au, av), "Actual", Theme.ACCENT),
                 (ax2, (pu, pv), f"{p['model_name']} Pred", Theme.MAGENTA)):
@@ -2267,8 +2428,8 @@ class FluidGui(QtWidgets.QMainWindow):
         elif viz_type == 1:  # magnitude heatmap
             ax1 = self.ml_viz_fig.add_subplot(121)
             ax2 = self.ml_viz_fig.add_subplot(122)
-            au = p['actual_u']; av = p['actual_v']
-            pu = p['u_pred']; pv = p['v_pred']
+            au = _frame(p['actual_u']); av = _frame(p['actual_v'])
+            pu = _frame(p['u_pred']); pv = _frame(p['v_pred'])
             mag_a = np.sqrt(au**2 + av**2)
             mag_p = np.sqrt(pu**2 + pv**2)
             for ax, mag, title in (
@@ -2282,8 +2443,8 @@ class FluidGui(QtWidgets.QMainWindow):
         elif viz_type == 2:  # error map
             ax = self.ml_viz_fig.add_subplot(111)
             ax.set_facecolor(Theme.BG_BASE)
-            au = p['actual_u']; av = p['actual_v']
-            pu = p['u_pred']; pv = p['v_pred']
+            au = _frame(p['actual_u']); av = _frame(p['actual_v'])
+            pu = _frame(p['u_pred']); pv = _frame(p['v_pred'])
             err = np.sqrt((au - pu)**2 + (av - pv)**2)
             im = ax.imshow(err, cmap='inferno', origin='upper')
             ax.set_title(f"Error Map — {p['model_name']}")
