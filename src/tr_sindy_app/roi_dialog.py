@@ -41,18 +41,21 @@ class ROICalibDialog(QtWidgets.QDialog):
         self.disp_w, self.disp_h = int(w * self.scale), int(h * self.scale)
         self.frame_w, self.frame_h = w, h
         self.base_pix = QtGui.QPixmap.fromImage(qimg).scaled(
-            self.disp_w, self.disp_h, Qt.AspectRatioMode.IgnoreAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
+            self.disp_w,
+            self.disp_h,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
 
-        self.stage = 'roi'
+        self.stage = "roi"
         self.roi_disp = None
         self.p1 = self.p2 = None
         self._start = self._cur = None
         self._dragging = False
 
         # Undo/redo stacks keyed by stage.
-        self._undo = {'roi': [], 'calib': []}
-        self._redo = {'roi': [], 'calib': []}
+        self._undo = {"roi": [], "calib": []}
+        self._redo = {"roi": [], "calib": []}
 
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 16, 16, 16)
@@ -109,12 +112,12 @@ class ROICalibDialog(QtWidgets.QDialog):
 
     # ----- history helpers -----
     def _snapshot(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             return self.roi_disp
         return (self.p1, self.p2)
 
     def _restore(self, snap):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             self.roi_disp = snap
         else:
             self.p1, self.p2 = snap
@@ -165,7 +168,7 @@ class ROICalibDialog(QtWidgets.QDialog):
             x0, y0 = self._start
             x1, y1 = self._cur
             self._push_undo()
-            if self.stage == 'roi':
+            if self.stage == "roi":
                 self.roi_disp = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
             else:
                 self.p1, self.p2 = (x0, y0), (x1, y1)
@@ -174,7 +177,7 @@ class ROICalibDialog(QtWidgets.QDialog):
     # ----- stage control -----
     def _reset_stage(self):
         self._push_undo()
-        if self.stage == 'roi':
+        if self.stage == "roi":
             self.roi_disp = None
         else:
             self.p1 = self.p2 = None
@@ -182,15 +185,17 @@ class ROICalibDialog(QtWidgets.QDialog):
         self._refresh()
 
     def _advance(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             if not self.roi_disp:
                 QtWidgets.QMessageBox.warning(self, "No ROI", "Draw a region of interest first.")
                 return
             x0, y0, x1, y1 = self.roi_disp
             if abs(x1 - x0) < 6 or abs(y1 - y0) < 6:
-                QtWidgets.QMessageBox.warning(self, "ROI too small", "Draw a larger region of interest.")
+                QtWidgets.QMessageBox.warning(
+                    self, "ROI too small", "Draw a larger region of interest."
+                )
                 return
-            self.stage = 'calib'
+            self.stage = "calib"
             self._start = self._cur = None
             self.primary_btn.setText("Confirm  ✓")
             self._update_history_buttons()
@@ -200,13 +205,15 @@ class ROICalibDialog(QtWidgets.QDialog):
                 QtWidgets.QMessageBox.warning(self, "No line", "Draw a calibration line first.")
                 return
             if math.hypot(self.p2[0] - self.p1[0], self.p2[1] - self.p1[1]) < 3:
-                QtWidgets.QMessageBox.warning(self, "Line too short", "Draw a longer calibration line.")
+                QtWidgets.QMessageBox.warning(
+                    self, "Line too short", "Draw a longer calibration line."
+                )
                 return
             self.accept()
 
     # ----- render -----
     def _refresh(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             self.info.setText("STEP 1/2  ·  Drag to draw the REGION OF INTEREST, then press Next.")
         else:
             self.info.setText("STEP 2/2  ·  Drag a line of known real-world length, then Confirm.")
@@ -231,10 +238,12 @@ class ROICalibDialog(QtWidgets.QDialog):
         if self._dragging and self._start and self._cur:
             x0, y0 = self._start
             x1, y1 = self._cur
-            if self.stage == 'roi':
+            if self.stage == "roi":
                 pr.setPen(QPen(QColor(Theme.ACCENT), 2, Qt.PenStyle.DashLine))
                 pr.setBrush(Qt.BrushStyle.NoBrush)
-                pr.drawRect(int(min(x0, x1)), int(min(y0, y1)), int(abs(x1 - x0)), int(abs(y1 - y0)))
+                pr.drawRect(
+                    int(min(x0, x1)), int(min(y0, y1)), int(abs(x1 - x0)), int(abs(y1 - y0))
+                )
             else:
                 pr.setPen(QPen(QColor(Theme.AMBER), 2, Qt.PenStyle.DashLine))
                 pr.drawLine(int(x0), int(y0), int(x1), int(y1))
@@ -254,4 +263,4 @@ class ROICalibDialog(QtWidgets.QDialog):
         p1 = self._to_frame(*self.p1)
         p2 = self._to_frame(*self.p2)
         px_len = float(np.linalg.norm(np.array(p1) - np.array(p2)))
-        return {'roi': (xa, ya, xb, yb), 'px_len': px_len, 'calib': (p1, p2)}
+        return {"roi": (xa, ya, xb, yb), "px_len": px_len, "calib": (p1, p2)}

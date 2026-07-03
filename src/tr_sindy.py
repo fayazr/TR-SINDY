@@ -66,33 +66,33 @@ from scipy.ndimage import gaussian_filter
 #  and a hot-magenta signal reserved for the SINDy / prediction layer.
 # =====================================================================
 class Theme:
-    BG_BASE      = "#070B14"   # deepest void
-    BG_GRAD_TOP  = "#0C1422"   # header / gradient lift
-    SURFACE      = "#0F1828"   # panels / cards
-    SURFACE_HI   = "#16223A"   # inputs, elevated chrome
-    SURFACE_GLOW = "#1B2C49"   # hover fills
-    HAIRLINE     = "#22324E"   # subtle dividers
-    BORDER_HOVER = "#3A557F"   # focus / hover borders
+    BG_BASE = "#070B14"  # deepest void
+    BG_GRAD_TOP = "#0C1422"  # header / gradient lift
+    SURFACE = "#0F1828"  # panels / cards
+    SURFACE_HI = "#16223A"  # inputs, elevated chrome
+    SURFACE_GLOW = "#1B2C49"  # hover fills
+    HAIRLINE = "#22324E"  # subtle dividers
+    BORDER_HOVER = "#3A557F"  # focus / hover borders
 
-    TEXT         = "#EAF2FF"   # primary text
-    TEXT_MUTED   = "#8FA6C4"   # secondary text
-    TEXT_FAINT   = "#566783"   # captions / disabled
+    TEXT = "#EAF2FF"  # primary text
+    TEXT_MUTED = "#8FA6C4"  # secondary text
+    TEXT_FAINT = "#566783"  # captions / disabled
 
-    ACCENT       = "#46E5FF"   # cyan plasma — primary signal
-    ACCENT_2     = "#7B5CFF"   # violet — gradient partner
-    ACCENT_DEEP  = "#1C7E9E"   # pressed / shadow
-    MAGENTA      = "#FF4FD8"   # SINDy / prediction signal
-    AMBER        = "#FFC24B"   # calibration signal
-    DANGER       = "#FF5D6C"   # destructive / error
-    GOOD         = "#43F5A8"   # success / ready
+    ACCENT = "#46E5FF"  # cyan plasma — primary signal
+    ACCENT_2 = "#7B5CFF"  # violet — gradient partner
+    ACCENT_DEEP = "#1C7E9E"  # pressed / shadow
+    MAGENTA = "#FF4FD8"  # SINDy / prediction signal
+    AMBER = "#FFC24B"  # calibration signal
+    DANGER = "#FF5D6C"  # destructive / error
+    GOOD = "#43F5A8"  # success / ready
 
-    UI_FONT   = "Inter"
+    UI_FONT = "Inter"
     MONO_FONT = "JetBrains Mono"
 
     # OpenCV overlay colours (BGR), matched to the palette above.
-    BGR_ACCENT = (255, 229, 70)    # cyan  #46E5FF
-    BGR_AMBER  = (75, 194, 255)    # amber #FFC24B
-    BGR_MAGENTA = (216, 79, 255)   # magenta #FF4FD8
+    BGR_ACCENT = (255, 229, 70)  # cyan  #46E5FF
+    BGR_AMBER = (75, 194, 255)  # amber #FFC24B
+    BGR_MAGENTA = (216, 79, 255)  # magenta #FF4FD8
 
 
 def _stylesheet():
@@ -311,6 +311,7 @@ def apply_matplotlib_theme():
     """Dark 'instrument' matplotlib theme so embedded and pop-out plots read
     as native console traces."""
     from matplotlib import font_manager
+
     fam = "DejaVu Sans"
     try:
         avail = {f.name for f in font_manager.fontManager.ttflist}
@@ -318,32 +319,34 @@ def apply_matplotlib_theme():
             fam = "Inter"
     except Exception:
         pass
-    matplotlib.rcParams.update({
-        "figure.facecolor":  Theme.SURFACE,
-        "axes.facecolor":    Theme.BG_BASE,
-        "savefig.facecolor": Theme.SURFACE,
-        "axes.edgecolor":    Theme.HAIRLINE,
-        "axes.labelcolor":   Theme.TEXT_MUTED,
-        "axes.titlecolor":   Theme.TEXT,
-        "text.color":        Theme.TEXT_MUTED,
-        "xtick.color":       Theme.TEXT_FAINT,
-        "ytick.color":       Theme.TEXT_FAINT,
-        "xtick.labelcolor":  Theme.TEXT_MUTED,
-        "ytick.labelcolor":  Theme.TEXT_MUTED,
-        "grid.color":        Theme.HAIRLINE,
-        "grid.linewidth":    0.7,
-        "grid.alpha":        0.5,
-        "axes.grid":         True,
-        "axes.spines.top":   False,
-        "axes.spines.right": False,
-        "font.family":       fam,
-        "font.size":         8.5,
-        "axes.titlesize":    10.5,
-        "axes.titleweight":  "bold",
-        "legend.framealpha": 0.0,
-        "legend.labelcolor": Theme.TEXT_MUTED,
-        "figure.autolayout": False,
-    })
+    matplotlib.rcParams.update(
+        {
+            "figure.facecolor": Theme.SURFACE,
+            "axes.facecolor": Theme.BG_BASE,
+            "savefig.facecolor": Theme.SURFACE,
+            "axes.edgecolor": Theme.HAIRLINE,
+            "axes.labelcolor": Theme.TEXT_MUTED,
+            "axes.titlecolor": Theme.TEXT,
+            "text.color": Theme.TEXT_MUTED,
+            "xtick.color": Theme.TEXT_FAINT,
+            "ytick.color": Theme.TEXT_FAINT,
+            "xtick.labelcolor": Theme.TEXT_MUTED,
+            "ytick.labelcolor": Theme.TEXT_MUTED,
+            "grid.color": Theme.HAIRLINE,
+            "grid.linewidth": 0.7,
+            "grid.alpha": 0.5,
+            "axes.grid": True,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "font.family": fam,
+            "font.size": 8.5,
+            "axes.titlesize": 10.5,
+            "axes.titleweight": "bold",
+            "legend.framealpha": 0.0,
+            "legend.labelcolor": Theme.TEXT_MUTED,
+            "figure.autolayout": False,
+        }
+    )
 
 
 def _cv2_has_gui():
@@ -389,12 +392,15 @@ class ROICalibDialog(QtWidgets.QDialog):
         self.disp_w, self.disp_h = int(w * self.scale), int(h * self.scale)
         self.frame_w, self.frame_h = w, h
         self.base_pix = QtGui.QPixmap.fromImage(qimg).scaled(
-            self.disp_w, self.disp_h, Qt.AspectRatioMode.IgnoreAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
+            self.disp_w,
+            self.disp_h,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
 
-        self.stage = 'roi'
-        self.roi_disp = None        # (x0, y0, x1, y1) in display coords
-        self.p1 = self.p2 = None    # calibration endpoints, display coords
+        self.stage = "roi"
+        self.roi_disp = None  # (x0, y0, x1, y1) in display coords
+        self.p1 = self.p2 = None  # calibration endpoints, display coords
         self._start = self._cur = None
         self._dragging = False
 
@@ -458,7 +464,7 @@ class ROICalibDialog(QtWidgets.QDialog):
             self._cur = (ev.position().x(), ev.position().y())
             x0, y0 = self._start
             x1, y1 = self._cur
-            if self.stage == 'roi':
+            if self.stage == "roi":
                 self.roi_disp = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
             else:
                 self.p1, self.p2 = (x0, y0), (x1, y1)
@@ -466,7 +472,7 @@ class ROICalibDialog(QtWidgets.QDialog):
 
     # ----- stage control -----
     def _reset_stage(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             self.roi_disp = None
         else:
             self.p1 = self.p2 = None
@@ -474,15 +480,17 @@ class ROICalibDialog(QtWidgets.QDialog):
         self._refresh()
 
     def _advance(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             if not self.roi_disp:
                 QtWidgets.QMessageBox.warning(self, "No ROI", "Draw a region of interest first.")
                 return
             x0, y0, x1, y1 = self.roi_disp
             if abs(x1 - x0) < 6 or abs(y1 - y0) < 6:
-                QtWidgets.QMessageBox.warning(self, "ROI too small", "Draw a larger region of interest.")
+                QtWidgets.QMessageBox.warning(
+                    self, "ROI too small", "Draw a larger region of interest."
+                )
                 return
-            self.stage = 'calib'
+            self.stage = "calib"
             self._start = self._cur = None
             self.primary_btn.setText("Confirm  ✓")
             self._refresh()
@@ -491,13 +499,15 @@ class ROICalibDialog(QtWidgets.QDialog):
                 QtWidgets.QMessageBox.warning(self, "No line", "Draw a calibration line first.")
                 return
             if math.hypot(self.p2[0] - self.p1[0], self.p2[1] - self.p1[1]) < 3:
-                QtWidgets.QMessageBox.warning(self, "Line too short", "Draw a longer calibration line.")
+                QtWidgets.QMessageBox.warning(
+                    self, "Line too short", "Draw a longer calibration line."
+                )
                 return
             self.accept()
 
     # ----- render -----
     def _refresh(self):
-        if self.stage == 'roi':
+        if self.stage == "roi":
             self.info.setText("STEP 1/2  ·  Drag to draw the REGION OF INTEREST, then press Next.")
         else:
             self.info.setText("STEP 2/2  ·  Drag a line of known real-world length, then Confirm.")
@@ -525,10 +535,12 @@ class ROICalibDialog(QtWidgets.QDialog):
         if self._dragging and self._start and self._cur:
             x0, y0 = self._start
             x1, y1 = self._cur
-            if self.stage == 'roi':
+            if self.stage == "roi":
                 pr.setPen(QPen(QColor(Theme.ACCENT), 2, Qt.PenStyle.DashLine))
                 pr.setBrush(Qt.BrushStyle.NoBrush)
-                pr.drawRect(int(min(x0, x1)), int(min(y0, y1)), int(abs(x1 - x0)), int(abs(y1 - y0)))
+                pr.drawRect(
+                    int(min(x0, x1)), int(min(y0, y1)), int(abs(x1 - x0)), int(abs(y1 - y0))
+                )
             else:
                 pr.setPen(QPen(QColor(Theme.AMBER), 2, Qt.PenStyle.DashLine))
                 pr.drawLine(int(x0), int(y0), int(x1), int(y1))
@@ -547,7 +559,7 @@ class ROICalibDialog(QtWidgets.QDialog):
         p1 = self._to_frame(*self.p1)
         p2 = self._to_frame(*self.p2)
         px_len = float(np.linalg.norm(np.array(p1) - np.array(p2)))
-        return {'roi': (xa, ya, xb, yb), 'px_len': px_len, 'calib': (p1, p2)}
+        return {"roi": (xa, ya, xb, yb), "px_len": px_len, "calib": (p1, p2)}
 
 
 # ---------------------------------------------------------------------
@@ -623,7 +635,8 @@ class FluidGui(QtWidgets.QWidget):
         title_box.setSpacing(0)
         title = QLabel(
             "Turbulence <span style='color:%s'>Realm</span> "
-            "<span style='color:%s'>·</span> SINDy" % (Theme.ACCENT, Theme.MAGENTA))
+            "<span style='color:%s'>·</span> SINDy" % (Theme.ACCENT, Theme.MAGENTA)
+        )
         title.setObjectName("appTitle")
         title.setTextFormat(Qt.TextFormat.RichText)
         subtitle = QLabel("OPTICAL FLOW  ·  SPARSE DYNAMICS  ·  FLOW RECONSTRUCTION")
@@ -647,10 +660,10 @@ class FluidGui(QtWidgets.QWidget):
 
     def _set_pill(self, text, state="idle"):
         colors = {
-            "idle":  (Theme.TEXT_MUTED, "rgba(143,166,196,0.10)", "rgba(143,166,196,0.30)"),
-            "ready": (Theme.ACCENT,     "rgba(70,229,255,0.10)",  "rgba(70,229,255,0.38)"),
-            "busy":  (Theme.AMBER,      "rgba(255,194,75,0.12)",  "rgba(255,194,75,0.40)"),
-            "done":  (Theme.GOOD,       "rgba(67,245,168,0.12)",  "rgba(67,245,168,0.40)"),
+            "idle": (Theme.TEXT_MUTED, "rgba(143,166,196,0.10)", "rgba(143,166,196,0.30)"),
+            "ready": (Theme.ACCENT, "rgba(70,229,255,0.10)", "rgba(70,229,255,0.38)"),
+            "busy": (Theme.AMBER, "rgba(255,194,75,0.12)", "rgba(255,194,75,0.40)"),
+            "done": (Theme.GOOD, "rgba(67,245,168,0.12)", "rgba(67,245,168,0.40)"),
         }
         c, bg, br = colors.get(state, colors["idle"])
         self.status_pill.setText(text)
@@ -658,7 +671,8 @@ class FluidGui(QtWidgets.QWidget):
             f"QLabel#statusPill {{ color: {c}; background-color: {bg};"
             f" border: 1px solid {br}; border-radius: 11px; padding: 4px 14px;"
             f" font-family: '{Theme.MONO_FONT}'; font-size: 8pt; font-weight: bold;"
-            " letter-spacing: 1px; }")
+            " letter-spacing: 1px; }"
+        )
         QtWidgets.QApplication.processEvents()
 
     def _show_of_preview(self, bgr):
@@ -670,15 +684,26 @@ class FluidGui(QtWidgets.QWidget):
         pix = QtGui.QPixmap.fromImage(qimg)
         tw = max(self.of_preview.width() - 8, 200)
         th = max(self.of_preview.height() - 8, 200)
-        self.of_preview.setPixmap(pix.scaled(
-            tw, th, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
+        self.of_preview.setPixmap(
+            pix.scaled(
+                tw,
+                th,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
         QtWidgets.QApplication.processEvents()
 
     def _enable_visualization(self):
         """Unlock visualisation/export once a SINDy prediction exists."""
-        for b in (self.quiver_btn, self.contour_btn, self.stream_btn,
-                  self.error_btn, self.export_btn, self.anim_btn):
+        for b in (
+            self.quiver_btn,
+            self.contour_btn,
+            self.stream_btn,
+            self.error_btn,
+            self.export_btn,
+            self.anim_btn,
+        ):
             b.setEnabled(True)
         self.tabs.setTabText(1, "Visualization & Analysis  ●")
 
@@ -761,7 +786,8 @@ class FluidGui(QtWidgets.QWidget):
         self.of_preview.setStyleSheet(
             f"background-color: {Theme.BG_BASE}; color: {Theme.TEXT_FAINT};"
             f" border: 1px solid {Theme.HAIRLINE}; border-radius: 8px;"
-            f" font-family: '{Theme.MONO_FONT}'; font-size: 9pt;")
+            f" font-family: '{Theme.MONO_FONT}'; font-size: 9pt;"
+        )
         self.of_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         pv.addWidget(self.of_preview)
         layout.addWidget(self.preview_group, 1)
@@ -772,7 +798,8 @@ class FluidGui(QtWidgets.QWidget):
             "02  ·  Select ROI & calibrate scale\n"
             "03  ·  Process dense optical flow\n"
             "04  ·  Fit the SINDy model\n"
-            "05  ·  Predict, analyse & export")
+            "05  ·  Predict, analyse & export"
+        )
         self.status.setObjectName("stepGuide")
         layout.addWidget(self.status)
 
@@ -872,7 +899,8 @@ class FluidGui(QtWidgets.QWidget):
         hint = QLabel(
             "CSV export writes one file per frame (actual_u/v + predicted_u/v).\n"
             "Animation export renders the actual-vs-SINDy quiver overlay to MP4 "
-            "(requires FFmpeg).")
+            "(requires FFmpeg)."
+        )
         hint.setObjectName("stepGuide")
         layout.addWidget(hint)
 
@@ -884,25 +912,26 @@ class FluidGui(QtWidgets.QWidget):
     # =================================================================
     def show_quiver_section(self):
         scale, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Quiver Scale", "Set quiver scale (higher = smaller arrows):",
-            1, 0.1, 150, 2)
+            self, "Quiver Scale", "Set quiver scale (higher = smaller arrows):", 1, 0.1, 150, 2
+        )
         if not ok:
             return
         width, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Quiver Width", "Set arrow width:", 0.006, 0.0001, 0.1, 4)
+            self, "Quiver Width", "Set arrow width:", 0.006, 0.0001, 0.1, 4
+        )
         if not ok:
             return
 
         self.quiver_scale = scale
         self.quiver_width = width
 
-        nfr = self.sindy_result['n_frames']
+        nfr = self.sindy_result["n_frames"]
         self.quiver_slider.setMinimum(1)
         self.quiver_slider.setMaximum(nfr)
         self.quiver_slider.setValue(1)
         self.quiver_frame_label.setText(f"1 / {nfr}")
 
-        if not hasattr(self, '_quiver_slider_connected'):
+        if not hasattr(self, "_quiver_slider_connected"):
             self.quiver_slider.valueChanged.connect(self.update_quiver_plot)
             self._quiver_slider_connected = True
 
@@ -910,26 +939,28 @@ class FluidGui(QtWidgets.QWidget):
         self.update_quiver_plot(1)
 
     def update_quiver_plot(self, frame_idx):
-        if 'frame_mmap_path' not in self.of_result:
-            QtWidgets.QMessageBox.critical(self, "Data Error", "Missing frame data - rerun optical flow processing")
+        if "frame_mmap_path" not in self.of_result:
+            QtWidgets.QMessageBox.critical(
+                self, "Data Error", "Missing frame data - rerun optical flow processing"
+            )
             return
 
         idx = frame_idx - 1
-        nfr = self.sindy_result['n_frames']
+        nfr = self.sindy_result["n_frames"]
         if idx < 0 or idx >= nfr:
             return
         self.quiver_frame_label.setText(f"{frame_idx} / {nfr}")
 
         try:
-            meters_per_pixel = self.result['meters_per_pixel']
-            u_path = self.of_result['u_mmap_path']
-            v_path = self.of_result['v_mmap_path']
-            frame_path = self.of_result['frame_mmap_path']
+            meters_per_pixel = self.result["meters_per_pixel"]
+            u_path = self.of_result["u_mmap_path"]
+            v_path = self.of_result["v_mmap_path"]
+            frame_path = self.of_result["frame_mmap_path"]
 
-            shape = (nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w'])
-            u_mmap = np.memmap(u_path, dtype=np.float32, mode='r', shape=shape)
-            v_mmap = np.memmap(v_path, dtype=np.float32, mode='r', shape=shape)
-            frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='r', shape=shape)
+            shape = (nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"])
+            u_mmap = np.memmap(u_path, dtype=np.float32, mode="r", shape=shape)
+            v_mmap = np.memmap(v_path, dtype=np.float32, mode="r", shape=shape)
+            frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode="r", shape=shape)
 
             roi_height, roi_width = u_mmap.shape[1], u_mmap.shape[2]
             bg_img = np.asarray(frame_mmap[idx])
@@ -947,21 +978,35 @@ class FluidGui(QtWidgets.QWidget):
 
             self.quiver_ax.clear()
             self.quiver_ax.set_facecolor(Theme.BG_BASE)
-            self.quiver_ax.imshow(bg_img, cmap='gray', origin='upper',
-                                  extent=[0, roi_width * meters_per_pixel, roi_height * meters_per_pixel, 0])
+            self.quiver_ax.imshow(
+                bg_img,
+                cmap="gray",
+                origin="upper",
+                extent=[0, roi_width * meters_per_pixel, roi_height * meters_per_pixel, 0],
+            )
 
             self.quiver_ax.quiver(
-                xg_real, yg_real,
+                xg_real,
+                yg_real,
                 actual_u[ys[:, None], xs[None, :]],
                 actual_v[ys[:, None], xs[None, :]],
-                color=Theme.ACCENT, angles='xy',
-                scale=self.quiver_scale, width=self.quiver_width, label='Actual')
+                color=Theme.ACCENT,
+                angles="xy",
+                scale=self.quiver_scale,
+                width=self.quiver_width,
+                label="Actual",
+            )
             self.quiver_ax.quiver(
-                xg_real, yg_real,
+                xg_real,
+                yg_real,
                 pred_u[ys[:, None], xs[None, :]],
                 pred_v[ys[:, None], xs[None, :]],
-                color=Theme.MAGENTA, angles='xy',
-                scale=self.quiver_scale, width=self.quiver_width, label='SINDy')
+                color=Theme.MAGENTA,
+                angles="xy",
+                scale=self.quiver_scale,
+                width=self.quiver_width,
+                label="SINDy",
+            )
 
             self.quiver_ax.set_title(f"Frame {frame_idx}: Actual vs SINDy Prediction")
             self.quiver_ax.set_xlabel("x (m)")
@@ -978,7 +1023,9 @@ class FluidGui(QtWidgets.QWidget):
             QtWidgets.QApplication.processEvents()
 
         except Exception as e:
-            QtWidgets.QMessageBox.critical(self, "Plot Error", f"Failed to update quiver plot:\n{str(e)}")
+            QtWidgets.QMessageBox.critical(
+                self, "Plot Error", f"Failed to update quiver plot:\n{str(e)}"
+            )
 
     def show_about_dialog(self):
         dlg = QtWidgets.QDialog(self)
@@ -991,8 +1038,11 @@ class FluidGui(QtWidgets.QWidget):
         if os.path.exists(logo_path):
             logo_label = QtWidgets.QLabel()
             pixmap = QtGui.QPixmap(logo_path).scaled(
-                110, 110, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                QtCore.Qt.TransformationMode.SmoothTransformation)
+                110,
+                110,
+                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            )
             logo_label.setPixmap(pixmap)
             logo_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
             vbox.addWidget(logo_label)
@@ -1003,7 +1053,9 @@ class FluidGui(QtWidgets.QWidget):
             vbox.addWidget(mark)
 
         title = QtWidgets.QLabel("Turbulence Realm — SINDy")
-        title.setStyleSheet(f"font-size: 17px; font-weight: bold; color: {Theme.TEXT}; padding: 8px;")
+        title.setStyleSheet(
+            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT}; padding: 8px;"
+        )
         title.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         vbox.addWidget(title)
 
@@ -1024,7 +1076,8 @@ class FluidGui(QtWidgets.QWidget):
 
     def pick_file(self):
         fname, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Select video file", ".", "Videos (*.mp4 *.avi *.mov);;All (*)")
+            self, "Select video file", ".", "Videos (*.mp4 *.avi *.mov);;All (*)"
+        )
         if fname:
             self.file_edit.setText(fname)
             self._set_pill("● VIDEO LOADED", "ready")
@@ -1033,7 +1086,9 @@ class FluidGui(QtWidgets.QWidget):
     def start_roi(self):
         path = self.file_edit.text()
         if not os.path.exists(path):
-            QtWidgets.QMessageBox.warning(self, "No file", "Please select a valid video file first.")
+            QtWidgets.QMessageBox.warning(
+                self, "No file", "Please select a valid video file first."
+            )
             return
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
@@ -1050,26 +1105,32 @@ class FluidGui(QtWidgets.QWidget):
         if res is None:
             self.status.setText("ROI / calibration cancelled.")
             return
-        xa, ya, xb, yb = res['roi']
+        xa, ya, xb, yb = res["roi"]
         roi_w, roi_h = xb - xa, yb - ya
         roi_img = first_frame[ya:yb, xa:xb]
-        px_len = res['px_len']
+        px_len = res["px_len"]
         use_meters, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Real length", "Enter real-world length (meters) of calibration line:",
-            value=0.1, min=1e-6, decimals=6)
+            self,
+            "Real length",
+            "Enter real-world length (meters) of calibration line:",
+            value=0.1,
+            min=1e-6,
+            decimals=6,
+        )
         if not ok or use_meters <= 0:
             self.status.setText("Calibration cancelled (invalid input).")
             return
         meters_per_pixel = use_meters / px_len
         self.mpp_label.setText(
-            f"Calibration:  {px_len:.2f} px = {use_meters:.5f} m    ·    1 px = {meters_per_pixel:.8f} m")
+            f"Calibration:  {px_len:.2f} px = {use_meters:.5f} m    ·    1 px = {meters_per_pixel:.8f} m"
+        )
         self.result = {
-            'video_file': path,
-            'roi_box': (xa, ya, xb, yb),
-            'calibration_px': px_len,
-            'calibration_m': use_meters,
-            'meters_per_pixel': meters_per_pixel,
-            'first_frame_roi': roi_img.copy()
+            "video_file": path,
+            "roi_box": (xa, ya, xb, yb),
+            "calibration_px": px_len,
+            "calibration_m": use_meters,
+            "meters_per_pixel": meters_per_pixel,
+            "first_frame_roi": roi_img.copy(),
         }
         self.finished = True
         self.process_btn.setEnabled(True)
@@ -1078,12 +1139,19 @@ class FluidGui(QtWidgets.QWidget):
         self.status_bar.showMessage(f"ROI {roi_w}×{roi_h} px · scale {meters_per_pixel:.6e} m/px")
 
     def run_optical_flow_gui(self):
-        if not getattr(self, 'finished', False):
-            QtWidgets.QMessageBox.warning(self, "No ROI/Calibration", "Finish ROI/Calibration first.")
+        if not getattr(self, "finished", False):
+            QtWidgets.QMessageBox.warning(
+                self, "No ROI/Calibration", "Finish ROI/Calibration first."
+            )
             return
         filters, ok = QtWidgets.QInputDialog.getItem(
-            self, "Filtering", "Select filter for flow (will preview updates):",
-            ("None", "Gaussian Blur", "Nonlocal Means", "Both"), 0, False)
+            self,
+            "Filtering",
+            "Select filter for flow (will preview updates):",
+            ("None", "Gaussian Blur", "Nonlocal Means", "Both"),
+            0,
+            False,
+        )
         if not ok:
             return
         gaussian_params = {}
@@ -1091,22 +1159,32 @@ class FluidGui(QtWidgets.QWidget):
         enable_gauss = enable_nlm = False
         if filters in ("Gaussian Blur", "Both"):
             enable_gauss = True
-            k, ok = QtWidgets.QInputDialog.getInt(self, "Gaussian kernel", "Kernel size (odd)", 5, 3, 25, 2)
+            k, ok = QtWidgets.QInputDialog.getInt(
+                self, "Gaussian kernel", "Kernel size (odd)", 5, 3, 25, 2
+            )
             if not ok:
                 return
-            s, ok = QtWidgets.QInputDialog.getDouble(self, "Gaussian sigma", "Sigma", 1.3, 0.01, 10.0, 2)
+            s, ok = QtWidgets.QInputDialog.getDouble(
+                self, "Gaussian sigma", "Sigma", 1.3, 0.01, 10.0, 2
+            )
             if not ok:
                 return
             gaussian_params = {"ksize": (k, k), "sigmaX": s}
         if filters in ("Nonlocal Means", "Both"):
             enable_nlm = True
-            h, ok = QtWidgets.QInputDialog.getDouble(self, "NLM h", "h (denoise strength)", 10, 1, 30, 1)
+            h, ok = QtWidgets.QInputDialog.getDouble(
+                self, "NLM h", "h (denoise strength)", 10, 1, 30, 1
+            )
             if not ok:
                 return
-            tpl, ok = QtWidgets.QInputDialog.getInt(self, "Template Size", "templateWindowSize (odd)", 7, 3, 25, 2)
+            tpl, ok = QtWidgets.QInputDialog.getInt(
+                self, "Template Size", "templateWindowSize (odd)", 7, 3, 25, 2
+            )
             if not ok:
                 return
-            sw, ok = QtWidgets.QInputDialog.getInt(self, "Search Size", "searchWindowSize (odd)", 21, 5, 41, 2)
+            sw, ok = QtWidgets.QInputDialog.getInt(
+                self, "Search Size", "searchWindowSize (odd)", 21, 5, 41, 2
+            )
             if not ok:
                 return
             nlm_params = {"h": h, "templateWindowSize": tpl, "searchWindowSize": sw}
@@ -1115,9 +1193,9 @@ class FluidGui(QtWidgets.QWidget):
         self.progress.show()
         self.progress.setValue(0)
         QtWidgets.QApplication.processEvents()
-        box = self.result['roi_box']
-        meters_per_pixel = self.result['meters_per_pixel']
-        video_file = self.result['video_file']
+        box = self.result["roi_box"]
+        meters_per_pixel = self.result["meters_per_pixel"]
+        video_file = self.result["video_file"]
         MMAP_DIR = "./velocity_mmaps"
         os.makedirs(MMAP_DIR, exist_ok=True)
         u_path = os.path.abspath(os.path.join(MMAP_DIR, "u.dat"))
@@ -1139,15 +1217,17 @@ class FluidGui(QtWidgets.QWidget):
         roi_w = box[2] - box[0]
         roi_h = box[3] - box[1]
         n_frames = total_frames - 1
-        u_mmap = np.memmap(u_path, dtype=np.float32, mode='w+', shape=(n_frames, roi_h, roi_w))
-        v_mmap = np.memmap(v_path, dtype=np.float32, mode='w+', shape=(n_frames, roi_h, roi_w))
-        frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='w+', shape=(n_frames, roi_h, roi_w))
+        u_mmap = np.memmap(u_path, dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
+        v_mmap = np.memmap(v_path, dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
+        frame_mmap = np.memmap(
+            frame_path, dtype=np.uint8, mode="w+", shape=(n_frames, roi_h, roi_w)
+        )
         self.of_result["frame_mmap_path"] = frame_path
 
         cap = cv2.VideoCapture(video_file)
         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
         ret, prev_frame = cap.read()
-        prev_gray = cv2.cvtColor(prev_frame[box[1]:box[3], box[0]:box[2]], cv2.COLOR_BGR2GRAY)
+        prev_gray = cv2.cvtColor(prev_frame[box[1] : box[3], box[0] : box[2]], cv2.COLOR_BGR2GRAY)
         if enable_gauss:
             prev_gray = cv2.GaussianBlur(prev_gray, **gaussian_params)
         if enable_nlm:
@@ -1162,14 +1242,23 @@ class FluidGui(QtWidgets.QWidget):
             ret, frame = cap.read()
             if not ret:
                 break
-            curr_gray = cv2.cvtColor(frame[box[1]:box[3], box[0]:box[2]], cv2.COLOR_BGR2GRAY)
+            curr_gray = cv2.cvtColor(frame[box[1] : box[3], box[0] : box[2]], cv2.COLOR_BGR2GRAY)
             if enable_gauss:
                 curr_gray = cv2.GaussianBlur(curr_gray, **gaussian_params)
             if enable_nlm:
                 curr_gray = cv2.fastNlMeansDenoising(curr_gray, None, **nlm_params)
             flow = cv2.calcOpticalFlowFarneback(
-                prev_gray, curr_gray, None, pyr_scale=0.3, levels=7, winsize=21, iterations=7,
-                poly_n=7, poly_sigma=1.1, flags=0)
+                prev_gray,
+                curr_gray,
+                None,
+                pyr_scale=0.3,
+                levels=7,
+                winsize=21,
+                iterations=7,
+                poly_n=7,
+                poly_sigma=1.1,
+                flags=0,
+            )
             u_mmap[i] = flow[..., 0] * meters_per_pixel * FPS
             v_mmap[i] = flow[..., 1] * meters_per_pixel * FPS
             frame_mmap[i] = curr_gray
@@ -1189,9 +1278,13 @@ class FluidGui(QtWidgets.QWidget):
                 preview = cv2.addWeighted(rgb_disp, 0.5, bgr, 0.5, 0).astype(np.uint8)
                 uf = flow[..., 0][ygrid2d, xgrid2d]
                 vf = flow[..., 1][ygrid2d, xgrid2d]
-                for (x, y, du, dv) in zip(xgrid2d.flatten(), ygrid2d.flatten(), uf.flatten(), vf.flatten()):
+                for x, y, du, dv in zip(
+                    xgrid2d.flatten(), ygrid2d.flatten(), uf.flatten(), vf.flatten()
+                ):
                     tip = (int(round(x + du * 2)), int(round(y + dv * 2)))
-                    cv2.arrowedLine(preview, (int(x), int(y)), tip, Theme.BGR_MAGENTA, 1, tipLength=0.28)
+                    cv2.arrowedLine(
+                        preview, (int(x), int(y)), tip, Theme.BGR_MAGENTA, 1, tipLength=0.28
+                    )
                 self._show_of_preview(preview)
                 # Optional native window when this OpenCV build supports it.
                 if CV2_HAS_GUI:
@@ -1212,34 +1305,47 @@ class FluidGui(QtWidgets.QWidget):
             cv2.destroyWindow("Optical Flow Progress")
         except Exception:
             pass
-        self.status.setText(f"Optical flow done [{n_frames}, {roi_h}×{roi_w}].  Run SINDy model next.")
+        self.status.setText(
+            f"Optical flow done [{n_frames}, {roi_h}×{roi_w}].  Run SINDy model next."
+        )
         self._set_pill("● FLOW READY", "done")
         QtWidgets.QMessageBox.information(self, "Done", "Optical flow complete!")
         self.of_result = {
-            "u_mmap_path": u_path, "v_mmap_path": v_path, "frame_mmap_path": frame_path,
-            "frames": n_frames, "roi_h": roi_h, "roi_w": roi_w, "FPS": FPS,
-            "filters": filters, "enable_gauss": enable_gauss, "gauss": gaussian_params,
-            "enable_nlm": enable_nlm, "nlm": nlm_params}
+            "u_mmap_path": u_path,
+            "v_mmap_path": v_path,
+            "frame_mmap_path": frame_path,
+            "frames": n_frames,
+            "roi_h": roi_h,
+            "roi_w": roi_w,
+            "FPS": FPS,
+            "filters": filters,
+            "enable_gauss": enable_gauss,
+            "gauss": gaussian_params,
+            "enable_nlm": enable_nlm,
+            "nlm": nlm_params,
+        }
         self.sindy_btn.setEnabled(True)
 
     def run_sindy_gui(self):
         degree, ok = QtWidgets.QInputDialog.getInt(
-            self, "SINDy Feature Library", "Polynomial degree (1-5)", 3, 1, 5, 1)
+            self, "SINDy Feature Library", "Polynomial degree (1-5)", 3, 1, 5, 1
+        )
         if not ok:
             return
         threshold, ok = QtWidgets.QInputDialog.getDouble(
-            self, "STLSQ Threshold", "STLSQ threshold", 0.07, 0.01, 1.0, 3)
+            self, "STLSQ Threshold", "STLSQ threshold", 0.07, 0.01, 1.0, 3
+        )
         if not ok:
             return
         self._set_pill("● SINDy FIT", "busy")
-        u_path = self.of_result['u_mmap_path']
-        v_path = self.of_result['v_mmap_path']
-        n_frames = self.of_result['frames']
-        roi_h = self.of_result['roi_h']
-        roi_w = self.of_result['roi_w']
+        u_path = self.of_result["u_mmap_path"]
+        v_path = self.of_result["v_mmap_path"]
+        n_frames = self.of_result["frames"]
+        roi_h = self.of_result["roi_h"]
+        roi_w = self.of_result["roi_w"]
         MMAP_DIR = os.path.dirname(u_path)
-        u_mmap = np.memmap(u_path, dtype=np.float32, mode='r', shape=(n_frames, roi_h, roi_w))
-        v_mmap = np.memmap(v_path, dtype=np.float32, mode='r', shape=u_mmap.shape)
+        u_mmap = np.memmap(u_path, dtype=np.float32, mode="r", shape=(n_frames, roi_h, roi_w))
+        v_mmap = np.memmap(v_path, dtype=np.float32, mode="r", shape=u_mmap.shape)
         total_points = n_frames * roi_h * roi_w
 
         def mmap_gradient(arr_mmap, axis=0):
@@ -1272,7 +1378,7 @@ class FluidGui(QtWidgets.QWidget):
         def mmap_stack_X_data(filename, dtype, shape):
             if os.path.exists(filename):
                 os.remove(filename)
-            return np.memmap(filename, dtype=dtype, mode='w+', shape=shape)
+            return np.memmap(filename, dtype=dtype, mode="w+", shape=shape)
 
         X_optical_path = os.path.join(MMAP_DIR, "X_optical.dat")
         X_dot_optical_path = os.path.join(MMAP_DIR, "X_dot_optical.dat")
@@ -1283,13 +1389,13 @@ class FluidGui(QtWidgets.QWidget):
         QtWidgets.QApplication.processEvents()
         idx = 0
         for f in range(n_frames):
-            Xf = np.stack([
-                u_mmap[f], v_mmap[f], u_x[f], u_y[f], v_x[f], v_y[f], u_xy[f], v_xy[f]
-            ], axis=-1)
+            Xf = np.stack(
+                [u_mmap[f], v_mmap[f], u_x[f], u_y[f], v_x[f], v_y[f], u_xy[f], v_xy[f]], axis=-1
+            )
             Xdf = np.stack([u_t[f], v_t[f]], axis=-1)
             nrow = Xf.shape[0] * Xf.shape[1]
-            X_optical_mmap[idx:idx + nrow] = Xf.reshape(-1, 8)
-            X_dot_optical_mmap[idx:idx + nrow] = Xdf.reshape(-1, 2)
+            X_optical_mmap[idx : idx + nrow] = Xf.reshape(-1, 8)
+            X_dot_optical_mmap[idx : idx + nrow] = Xdf.reshape(-1, 2)
             idx += nrow
             if f % 3 == 0:
                 self.progress.setValue(int((f + 1) / n_frames * 50))
@@ -1300,7 +1406,7 @@ class FluidGui(QtWidgets.QWidget):
         QtWidgets.QApplication.processEvents()
         batch_size = max(100_000, roi_w * roi_h)
         n_batches = math.ceil(total_points / batch_size)
-        DT = 1.0 / self.of_result['FPS']
+        DT = 1.0 / self.of_result["FPS"]
         library = PolynomialLibrary(degree=degree)
         optimizer = STLSQ(threshold=threshold)
         sindy_model = ps.SINDy(feature_library=library, optimizer=optimizer)
@@ -1317,26 +1423,37 @@ class FluidGui(QtWidgets.QWidget):
         self._set_pill("● MODEL FIT", "done")
         QtWidgets.QApplication.processEvents()
         self.sindy_result = {
-            'model': sindy_model, 'X_optical_path': X_optical_path, 'X_dot_optical_path': X_dot_optical_path,
-            'total_points': total_points, 'n_frames': n_frames, 'roi_h': roi_h, 'roi_w': roi_w, 'batch_size': batch_size,
-            'DT': DT, 'library_degree': degree, 'stlsq_thresh': threshold}
+            "model": sindy_model,
+            "X_optical_path": X_optical_path,
+            "X_dot_optical_path": X_dot_optical_path,
+            "total_points": total_points,
+            "n_frames": n_frames,
+            "roi_h": roi_h,
+            "roi_w": roi_w,
+            "batch_size": batch_size,
+            "DT": DT,
+            "library_degree": degree,
+            "stlsq_thresh": threshold,
+        }
         self.pred_btn.setEnabled(True)
         self.sindy_eq_btn.setEnabled(True)
         QtWidgets.QMessageBox.information(self, "Done", "SINDy model fit successful!")
 
     def run_prediction_gui(self):
-        sindy_model = self.sindy_result['model']
-        X_optical_path = self.sindy_result['X_optical_path']
-        total_points = self.sindy_result['total_points']
-        n_frames = self.sindy_result['n_frames']
-        roi_h = self.sindy_result['roi_h']
-        roi_w = self.sindy_result['roi_w']
-        batch_size = self.sindy_result['batch_size']
+        sindy_model = self.sindy_result["model"]
+        X_optical_path = self.sindy_result["X_optical_path"]
+        total_points = self.sindy_result["total_points"]
+        n_frames = self.sindy_result["n_frames"]
+        roi_h = self.sindy_result["roi_h"]
+        roi_w = self.sindy_result["roi_w"]
+        batch_size = self.sindy_result["batch_size"]
         self._set_pill("● PREDICTING", "busy")
         pred_result_path = os.path.join(os.path.dirname(X_optical_path), "X_pred_optical.dat")
         if os.path.exists(pred_result_path):
             os.remove(pred_result_path)
-        X_pred_optical_mmap = np.memmap(pred_result_path, np.float32, mode='w+', shape=(total_points, 2))
+        X_pred_optical_mmap = np.memmap(
+            pred_result_path, np.float32, mode="w+", shape=(total_points, 2)
+        )
         n_batches = int(np.ceil(total_points / batch_size))
         self.progress.setValue(0)
         self.progress.show()
@@ -1345,7 +1462,7 @@ class FluidGui(QtWidgets.QWidget):
         for b in range(n_batches):
             b0 = b * batch_size
             b1 = min((b + 1) * batch_size, total_points)
-            chunk = np.memmap(X_optical_path, np.float32, mode='r', shape=(total_points, 8))[b0:b1]
+            chunk = np.memmap(X_optical_path, np.float32, mode="r", shape=(total_points, 8))[b0:b1]
             pred = sindy_model.predict(chunk)
             pred *= -1.0
             X_pred_optical_mmap[b0:b1] = pred
@@ -1356,9 +1473,13 @@ class FluidGui(QtWidgets.QWidget):
         QtWidgets.QApplication.processEvents()
         X_pred_optical = np.zeros((n_frames, roi_h, roi_w, 2), np.float32)
         for f in range(n_frames):
-            out = X_pred_optical_mmap[f * roi_h * roi_w:(f + 1) * roi_h * roi_w]
-            X_pred_optical[f, :, :, 0] = gaussian_filter(out[:, 0].reshape((roi_h, roi_w)), sigma=0.8)
-            X_pred_optical[f, :, :, 1] = gaussian_filter(out[:, 1].reshape((roi_h, roi_w)), sigma=0.8)
+            out = X_pred_optical_mmap[f * roi_h * roi_w : (f + 1) * roi_h * roi_w]
+            X_pred_optical[f, :, :, 0] = gaussian_filter(
+                out[:, 0].reshape((roi_h, roi_w)), sigma=0.8
+            )
+            X_pred_optical[f, :, :, 1] = gaussian_filter(
+                out[:, 1].reshape((roi_h, roi_w)), sigma=0.8
+            )
             if f % max(n_frames // 10, 1) == 0:
                 self.progress.setValue(80 + int(f / n_frames * 20))
                 QtWidgets.QApplication.processEvents()
@@ -1369,35 +1490,76 @@ class FluidGui(QtWidgets.QWidget):
         QtWidgets.QApplication.processEvents()
         self.X_pred_optical = X_pred_optical
         self._enable_visualization()
-        QtWidgets.QMessageBox.information(self, "Ready", "SINDy prediction and reconstruction ready.")
+        QtWidgets.QMessageBox.information(
+            self, "Ready", "SINDy prediction and reconstruction ready."
+        )
 
     def plot_quiver_gui(self):
-        nfr = self.sindy_result['n_frames']
-        idx, ok = QtWidgets.QInputDialog.getInt(self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1)
+        nfr = self.sindy_result["n_frames"]
+        idx, ok = QtWidgets.QInputDialog.getInt(
+            self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1
+        )
         if not ok:
             return
         idx = idx - 1
         scale, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Quiver scale", "Set quiver scale (increase for shorter arrows):", 1, 0.1, 150, 2)
+            self, "Quiver scale", "Set quiver scale (increase for shorter arrows):", 1, 0.1, 150, 2
+        )
         if not ok:
             return
-        meters_per_pixel = self.result['meters_per_pixel']
-        u_path, v_path = self.of_result['u_mmap_path'], self.of_result['v_mmap_path']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        meters_per_pixel = self.result["meters_per_pixel"]
+        u_path, v_path = self.of_result["u_mmap_path"], self.of_result["v_mmap_path"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         u, v = np.asarray(u_mmap[idx]), np.asarray(v_mmap[idx])
         xg, yg = np.meshgrid(np.arange(u.shape[1]), np.arange(u.shape[0]))
-        frame_path = self.of_result['frame_mmap_path']
-        frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='r',
-                               shape=(self.sindy_result['n_frames'], self.sindy_result['roi_h'], self.sindy_result['roi_w']))
+        frame_path = self.of_result["frame_mmap_path"]
+        frame_mmap = np.memmap(
+            frame_path,
+            dtype=np.uint8,
+            mode="r",
+            shape=(
+                self.sindy_result["n_frames"],
+                self.sindy_result["roi_h"],
+                self.sindy_result["roi_w"],
+            ),
+        )
         bg_img = np.asarray(frame_mmap[idx])
 
         plt.figure(figsize=(7, 7))
-        plt.imshow(bg_img, cmap='gray', origin='upper', extent=[0, u.shape[1] * meters_per_pixel, u.shape[0] * meters_per_pixel, 0])
-        plt.quiver(xg * meters_per_pixel, yg * meters_per_pixel, u, v, color=Theme.ACCENT, scale=scale, width=0.006, label='Actual')
+        plt.imshow(
+            bg_img,
+            cmap="gray",
+            origin="upper",
+            extent=[0, u.shape[1] * meters_per_pixel, u.shape[0] * meters_per_pixel, 0],
+        )
+        plt.quiver(
+            xg * meters_per_pixel,
+            yg * meters_per_pixel,
+            u,
+            v,
+            color=Theme.ACCENT,
+            scale=scale,
+            width=0.006,
+            label="Actual",
+        )
         u_pred = self.X_pred_optical[idx, :, :, 0]
         v_pred = self.X_pred_optical[idx, :, :, 1]
-        plt.quiver(xg * meters_per_pixel, yg * meters_per_pixel, u_pred, v_pred, color=Theme.MAGENTA, scale=scale, width=0.006, label='SINDy')
+        plt.quiver(
+            xg * meters_per_pixel,
+            yg * meters_per_pixel,
+            u_pred,
+            v_pred,
+            color=Theme.MAGENTA,
+            scale=scale,
+            width=0.006,
+            label="SINDy",
+        )
         plt.title(f"Frame {idx + 1}: Quiver Overlay (Cyan=Actual, Magenta=SINDy)")
         plt.xlabel("x (m)")
         plt.ylabel("y (m)")
@@ -1406,66 +1568,106 @@ class FluidGui(QtWidgets.QWidget):
         plt.show()
 
     def plot_contour_gui(self):
-        nfr = self.sindy_result['n_frames']
-        idx, ok = QtWidgets.QInputDialog.getInt(self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1)
+        nfr = self.sindy_result["n_frames"]
+        idx, ok = QtWidgets.QInputDialog.getInt(
+            self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1
+        )
         if not ok:
             return
         idx = idx - 1
         which, ok = QtWidgets.QInputDialog.getItem(
-            self, "Plot Field", "Display contour for:", ("Actual", "SINDy Prediction", "Error"), 0, False)
+            self,
+            "Plot Field",
+            "Display contour for:",
+            ("Actual", "SINDy Prediction", "Error"),
+            0,
+            False,
+        )
         if not ok:
             return
-        meters_per_pixel = self.result['meters_per_pixel']
-        u_path, v_path = self.of_result['u_mmap_path'], self.of_result['v_mmap_path']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        meters_per_pixel = self.result["meters_per_pixel"]
+        u_path, v_path = self.of_result["u_mmap_path"], self.of_result["v_mmap_path"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         u = np.asarray(u_mmap[idx])
         v = np.asarray(v_mmap[idx])
         u_pred = self.X_pred_optical[idx, :, :, 0]
         v_pred = self.X_pred_optical[idx, :, :, 1]
         if which == "Actual":
-            mag = np.sqrt(u ** 2 + v ** 2)
+            mag = np.sqrt(u**2 + v**2)
             title = f"Frame {idx + 1} Actual Velocity Magnitude"
         elif which == "SINDy Prediction":
-            mag = np.sqrt(u_pred ** 2 + v_pred ** 2)
+            mag = np.sqrt(u_pred**2 + v_pred**2)
             title = f"Frame {idx + 1} SINDy Prediction Magnitude"
         else:
             mag = np.sqrt((u - u_pred) ** 2 + (v - v_pred) ** 2)
             title = f"Frame {idx + 1} Prediction Error Magnitude"
-        frame_path = self.of_result['frame_mmap_path']
-        frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='r',
-                               shape=(self.sindy_result['n_frames'], self.sindy_result['roi_h'], self.sindy_result['roi_w']))
+        frame_path = self.of_result["frame_mmap_path"]
+        frame_mmap = np.memmap(
+            frame_path,
+            dtype=np.uint8,
+            mode="r",
+            shape=(
+                self.sindy_result["n_frames"],
+                self.sindy_result["roi_h"],
+                self.sindy_result["roi_w"],
+            ),
+        )
         bg_img = np.asarray(frame_mmap[idx])
 
         extent = [0, u.shape[1] * meters_per_pixel, u.shape[0] * meters_per_pixel, 0]
         plt.figure(figsize=(8, 6))
-        plt.imshow(bg_img, cmap='gray', extent=extent, alpha=0.7)
+        plt.imshow(bg_img, cmap="gray", extent=extent, alpha=0.7)
         levels = np.linspace(np.nanmin(mag), np.nanmax(mag), 35)
         to_plot = np.nan_to_num(mag)
-        plt.contourf(np.linspace(0, u.shape[1] * meters_per_pixel, u.shape[1]),
-                     np.linspace(0, u.shape[0] * meters_per_pixel, u.shape[0]), to_plot,
-                     levels=levels, cmap='turbo', alpha=0.6, extend='both')
+        plt.contourf(
+            np.linspace(0, u.shape[1] * meters_per_pixel, u.shape[1]),
+            np.linspace(0, u.shape[0] * meters_per_pixel, u.shape[0]),
+            to_plot,
+            levels=levels,
+            cmap="turbo",
+            alpha=0.6,
+            extend="both",
+        )
         plt.colorbar(label="Velocity magnitude")
-        plt.xlabel('x (m)')
-        plt.ylabel('y (m)')
+        plt.xlabel("x (m)")
+        plt.ylabel("y (m)")
         plt.title(title)
         plt.tight_layout()
         plt.show()
 
     def plot_stream_gui(self):
-        nfr = self.sindy_result['n_frames']
-        idx, ok = QtWidgets.QInputDialog.getInt(self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1)
+        nfr = self.sindy_result["n_frames"]
+        idx, ok = QtWidgets.QInputDialog.getInt(
+            self, "Frame", f"Frame index (1 - {nfr}):", 1, 1, nfr, 1
+        )
         if not ok:
             return
         idx = idx - 1
         which, ok = QtWidgets.QInputDialog.getItem(
-            self, "Plot Field", "Display streamlines for:", ("Actual", "SINDy Prediction", "Error (diff)"), 0, False)
+            self,
+            "Plot Field",
+            "Display streamlines for:",
+            ("Actual", "SINDy Prediction", "Error (diff)"),
+            0,
+            False,
+        )
         if not ok:
             return
-        meters_per_pixel = self.result['meters_per_pixel']
-        u_path, v_path = self.of_result['u_mmap_path'], self.of_result['v_mmap_path']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        meters_per_pixel = self.result["meters_per_pixel"]
+        u_path, v_path = self.of_result["u_mmap_path"], self.of_result["v_mmap_path"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         u = np.asarray(u_mmap[idx])
         v = np.asarray(v_mmap[idx])
         u_pred = self.X_pred_optical[idx, :, :, 0]
@@ -1479,9 +1681,17 @@ class FluidGui(QtWidgets.QWidget):
         else:
             plotu, plotv = u - u_pred, v - v_pred
             title = f"Frame {idx + 1} Error (Actual - SINDy) Streamlines"
-        frame_path = self.of_result['frame_mmap_path']
-        frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='r',
-                               shape=(self.sindy_result['n_frames'], self.sindy_result['roi_h'], self.sindy_result['roi_w']))
+        frame_path = self.of_result["frame_mmap_path"]
+        frame_mmap = np.memmap(
+            frame_path,
+            dtype=np.uint8,
+            mode="r",
+            shape=(
+                self.sindy_result["n_frames"],
+                self.sindy_result["roi_h"],
+                self.sindy_result["roi_w"],
+            ),
+        )
         bg_img = np.asarray(frame_mmap[idx])
 
         extent = [0, u.shape[1] * meters_per_pixel, u.shape[0] * meters_per_pixel, 0]
@@ -1489,18 +1699,22 @@ class FluidGui(QtWidgets.QWidget):
         y_vals = np.linspace(0, u.shape[0] * meters_per_pixel, u.shape[0])
         Xg, Yg = np.meshgrid(x_vals, y_vals)
         plt.figure(figsize=(8, 6))
-        plt.imshow(bg_img, cmap='gray', extent=extent, alpha=0.7)
-        plt.streamplot(Xg, Yg, plotu, plotv, color=Theme.ACCENT, density=1.2, linewidth=1, arrowsize=1.2)
-        plt.xlabel('x (m)')
-        plt.ylabel('y (m)')
+        plt.imshow(bg_img, cmap="gray", extent=extent, alpha=0.7)
+        plt.streamplot(
+            Xg, Yg, plotu, plotv, color=Theme.ACCENT, density=1.2, linewidth=1, arrowsize=1.2
+        )
+        plt.xlabel("x (m)")
+        plt.ylabel("y (m)")
         plt.title(title)
         plt.tight_layout()
         plt.show()
 
     def show_sindy_equation_gui(self):
-        sindy_model = self.sindy_result.get('model', None)
+        sindy_model = self.sindy_result.get("model", None)
         if sindy_model is None:
-            QtWidgets.QMessageBox.warning(self, "No SINDy Model", "Please run SINDy modeling first.")
+            QtWidgets.QMessageBox.warning(
+                self, "No SINDy Model", "Please run SINDy modeling first."
+            )
             return
         eq_str = sindy_model.equations(precision=5)
         if isinstance(eq_str, list):
@@ -1520,38 +1734,56 @@ class FluidGui(QtWidgets.QWidget):
 
         def copy_to_clipboard():
             QtWidgets.QApplication.clipboard().setText(eq_str)
+
         copy_btn.clicked.connect(copy_to_clipboard)
         dlg.exec()
 
     def export_csv_gui(self):
-        output_dir = QtWidgets.QFileDialog.getExistingDirectory(self, "Select Output Directory", "./output")
+        output_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Select Output Directory", "./output"
+        )
         if not output_dir:
             return
-        u_path = self.of_result['u_mmap_path']
-        v_path = self.of_result['v_mmap_path']
-        nfr = self.sindy_result['n_frames']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        u_path = self.of_result["u_mmap_path"]
+        v_path = self.of_result["v_mmap_path"]
+        nfr = self.sindy_result["n_frames"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         self.status_bar.showMessage("Exporting CSV files...", 0)
         for frame_idx in range(u_mmap.shape[0]):
             frame_data = {
-                'actual_u': u_mmap[frame_idx].flatten(),
-                'actual_v': v_mmap[frame_idx].flatten(),
-                'predicted_u': self.X_pred_optical[frame_idx, :, :, 0].flatten(),
-                'predicted_v': self.X_pred_optical[frame_idx, :, :, 1].flatten()}
+                "actual_u": u_mmap[frame_idx].flatten(),
+                "actual_v": v_mmap[frame_idx].flatten(),
+                "predicted_u": self.X_pred_optical[frame_idx, :, :, 0].flatten(),
+                "predicted_v": self.X_pred_optical[frame_idx, :, :, 1].flatten(),
+            }
             df = pd.DataFrame(frame_data)
-            df.to_csv(os.path.join(output_dir, f'frame_{frame_idx + 1}_values.csv'), index=False)
-            self.status_bar.showMessage(f"Exporting CSV: Frame {frame_idx + 1}/{u_mmap.shape[0]}", 0)
+            df.to_csv(os.path.join(output_dir, f"frame_{frame_idx + 1}_values.csv"), index=False)
+            self.status_bar.showMessage(
+                f"Exporting CSV: Frame {frame_idx + 1}/{u_mmap.shape[0]}", 0
+            )
             QtWidgets.QApplication.processEvents()
-        self.status_bar.showMessage(f'CSV files for frames saved to: {output_dir}', 5000)
-        QtWidgets.QMessageBox.information(self, "Exported", f'CSV files for frames saved to:\n{output_dir}')
+        self.status_bar.showMessage(f"CSV files for frames saved to: {output_dir}", 5000)
+        QtWidgets.QMessageBox.information(
+            self, "Exported", f"CSV files for frames saved to:\n{output_dir}"
+        )
 
     def run_error_analysis_gui(self):
-        u_path = self.of_result['u_mmap_path']
-        v_path = self.of_result['v_mmap_path']
-        nfr = self.sindy_result['n_frames']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        u_path = self.of_result["u_mmap_path"]
+        v_path = self.of_result["v_mmap_path"]
+        nfr = self.sindy_result["n_frames"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         pred = self.X_pred_optical
         n_frames, h, w = u_mmap.shape
         rmse, mse = [], []
@@ -1571,50 +1803,64 @@ class FluidGui(QtWidgets.QWidget):
         ax2.set_title("MSE per frame")
         plt.tight_layout()
         plt.show()
-        idx, ok = QtWidgets.QInputDialog.getInt(self, "Frame for Spatial Error Map", f"Frame index (1-{n_frames})", 1, 1, n_frames, 1)
+        idx, ok = QtWidgets.QInputDialog.getInt(
+            self, "Frame for Spatial Error Map", f"Frame index (1-{n_frames})", 1, 1, n_frames, 1
+        )
         if not ok:
             return
         idx -= 1
-        err = np.sqrt((u_mmap[idx] - pred[idx, :, :, 0]) ** 2 + (v_mmap[idx] - pred[idx, :, :, 1]) ** 2)
+        err = np.sqrt(
+            (u_mmap[idx] - pred[idx, :, :, 0]) ** 2 + (v_mmap[idx] - pred[idx, :, :, 1]) ** 2
+        )
         plt.figure(figsize=(8, 6))
-        plt.imshow(err, cmap='inferno', origin='upper')
+        plt.imshow(err, cmap="inferno", origin="upper")
         plt.colorbar(label="Per-pixel RMSE")
         plt.title(f"Spatial Error Map: Frame {idx + 1}")
         plt.tight_layout()
         plt.show()
 
     def export_animation_gui(self):
-        if getattr(sys, 'frozen', False):
+        if getattr(sys, "frozen", False):
             bundled_ffmpeg_path = os.path.join(os.path.dirname(sys.argv[0]), "ffmpeg.exe")
-            plt.rcParams['animation.ffmpeg_path'] = bundled_ffmpeg_path
+            plt.rcParams["animation.ffmpeg_path"] = bundled_ffmpeg_path
             print(f"Matplotlib FFmpeg path set to: {bundled_ffmpeg_path}")
         else:
             print("Running in development mode. Matplotlib will use system FFmpeg if available.")
-        u_path = self.of_result['u_mmap_path']
-        v_path = self.of_result['v_mmap_path']
-        nfr = self.sindy_result['n_frames']
-        u_mmap = np.memmap(u_path, np.float32, mode='r', shape=(nfr, self.sindy_result['roi_h'], self.sindy_result['roi_w']))
-        v_mmap = np.memmap(v_path, np.float32, mode='r', shape=u_mmap.shape)
+        u_path = self.of_result["u_mmap_path"]
+        v_path = self.of_result["v_mmap_path"]
+        nfr = self.sindy_result["n_frames"]
+        u_mmap = np.memmap(
+            u_path,
+            np.float32,
+            mode="r",
+            shape=(nfr, self.sindy_result["roi_h"], self.sindy_result["roi_w"]),
+        )
+        v_mmap = np.memmap(v_path, np.float32, mode="r", shape=u_mmap.shape)
         pred = self.X_pred_optical
         n_frames, h, w = u_mmap.shape
         step = max(h // 30, 2)
         ys = np.arange(0, h, step)
         xs = np.arange(0, w, step)
         xg, yg = np.meshgrid(xs, ys)
-        meters_per_pixel = self.result['meters_per_pixel']
+        meters_per_pixel = self.result["meters_per_pixel"]
 
         scale, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Quiver scale", "Set quiver scale (increase for shorter arrows):", 1, 0.1, 150, 2)
+            self, "Quiver scale", "Set quiver scale (increase for shorter arrows):", 1, 0.1, 150, 2
+        )
         if not ok:
             return
         width, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Quiver width", "Set quiver arrow width (e.g. 0.006):", 0.006, 0.0001, 0.1, 4)
+            self, "Quiver width", "Set quiver arrow width (e.g. 0.006):", 0.006, 0.0001, 0.1, 4
+        )
         if not ok:
             return
 
         out_file, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save Animation",
-            os.path.join(os.path.expanduser("~"), "quiver_animation.mp4"), "MP4 files (*.mp4);;All files (*)")
+            self,
+            "Save Animation",
+            os.path.join(os.path.expanduser("~"), "quiver_animation.mp4"),
+            "MP4 files (*.mp4);;All files (*)",
+        )
         if not out_file:
             return
         self.status.setText("Rendering quiver animation. May take several minutes…")
@@ -1622,34 +1868,57 @@ class FluidGui(QtWidgets.QWidget):
         self.progress.show()
         self.status_bar.showMessage("Rendering quiver animation...", 0)
         fig, ax = plt.subplots(figsize=(8, 8))
-        frame_path = self.of_result['frame_mmap_path']
-        frame_mmap = np.memmap(frame_path, dtype=np.uint8, mode='r',
-                               shape=(self.sindy_result['n_frames'], self.sindy_result['roi_h'], self.sindy_result['roi_w']))
+        frame_path = self.of_result["frame_mmap_path"]
+        frame_mmap = np.memmap(
+            frame_path,
+            dtype=np.uint8,
+            mode="r",
+            shape=(
+                self.sindy_result["n_frames"],
+                self.sindy_result["roi_h"],
+                self.sindy_result["roi_w"],
+            ),
+        )
         extent = [0, w * meters_per_pixel, h * meters_per_pixel, 0]
 
         def animate(fidx):
             bg_img = frame_mmap[fidx]
             ax.clear()
-            ax.imshow(bg_img, cmap='gray', origin='upper', extent=extent)
+            ax.imshow(bg_img, cmap="gray", origin="upper", extent=extent)
             ax.quiver(
-                xg * meters_per_pixel, yg * meters_per_pixel,
+                xg * meters_per_pixel,
+                yg * meters_per_pixel,
                 u_mmap[fidx][ys[:, None], xs[None, :]],
                 v_mmap[fidx][ys[:, None], xs[None, :]],
-                color=Theme.ACCENT, angles='xy', scale=scale, width=width, label='Actual')
+                color=Theme.ACCENT,
+                angles="xy",
+                scale=scale,
+                width=width,
+                label="Actual",
+            )
             ax.quiver(
-                xg * meters_per_pixel, yg * meters_per_pixel,
+                xg * meters_per_pixel,
+                yg * meters_per_pixel,
                 pred[fidx, ys[:, None], xs[None, :], 0],
                 pred[fidx, ys[:, None], xs[None, :], 1],
-                color=Theme.MAGENTA, angles='xy', scale=scale, width=width, label='SINDy')
+                color=Theme.MAGENTA,
+                angles="xy",
+                scale=scale,
+                width=width,
+                label="SINDy",
+            )
             ax.set_title(f"Frame {fidx + 1}: Quiver Overlay (Cyan=Actual, Magenta=SINDy)")
-            ax.set_xlabel('x (meters)')
-            ax.set_ylabel('y (meters)')
+            ax.set_xlabel("x (meters)")
+            ax.set_ylabel("y (meters)")
             ax.legend()
-            self.status_bar.showMessage(f"Rendering quiver animation: Frame {fidx + 1}/{n_frames}", 0)
+            self.status_bar.showMessage(
+                f"Rendering quiver animation: Frame {fidx + 1}/{n_frames}", 0
+            )
             QtWidgets.QApplication.processEvents()
 
         ani = animation.FuncAnimation(fig, animate, frames=n_frames, interval=200)
         from matplotlib.animation import FFMpegWriter
+
         ani.save(out_file, writer=FFMpegWriter(fps=8))
         plt.close(fig)
         self.status.setText(f"Animation export complete: {out_file}")
@@ -1716,6 +1985,7 @@ def _build_splash():
 
     # hexagon sigil
     import math as _m
+
     pts = []
     for i in range(6):
         ang = _m.pi / 6 + i * _m.pi / 3
@@ -1725,8 +1995,15 @@ def _build_splash():
     pr.setBrush(Qt.BrushStyle.NoBrush)
     pr.drawPolygon(poly)
     pr.setPen(QPen(QColor(Theme.MAGENTA), 1.4))
-    inner = QtGui.QPolygonF([QtCore.QPointF(cx + (r * 0.5) * _m.cos(_m.pi / 6 + i * _m.pi / 3),
-                                            cy + (r * 0.5) * _m.sin(_m.pi / 6 + i * _m.pi / 3)) for i in range(6)])
+    inner = QtGui.QPolygonF(
+        [
+            QtCore.QPointF(
+                cx + (r * 0.5) * _m.cos(_m.pi / 6 + i * _m.pi / 3),
+                cy + (r * 0.5) * _m.sin(_m.pi / 6 + i * _m.pi / 3),
+            )
+            for i in range(6)
+        ]
+    )
     pr.drawPolygon(inner)
 
     # wordmark
@@ -1749,7 +2026,7 @@ def _build_splash():
 def main():
     app = QApplication(sys.argv)
     try:
-        app.setStyle('Fusion')
+        app.setStyle("Fusion")
     except Exception as e:
         print(f"Could not set Fusion style: {e}.")
     _apply_dark_palette(app)
@@ -1757,17 +2034,21 @@ def main():
 
     splash = QSplashScreen(_build_splash())
     splash.setFont(QFont(Theme.MONO_FONT, 9))
-    splash.showMessage("  Initializing reactor…",
-                       Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-                       QColor(Theme.TEXT_MUTED))
+    splash.showMessage(
+        "  Initializing reactor…",
+        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+        QColor(Theme.TEXT_MUTED),
+    )
     splash.show()
     QApplication.processEvents()
 
     loading_steps = ["Loading core modules", "Building interface", "Arming solvers", "Ready"]
     for i, step in enumerate(loading_steps):
-        splash.showMessage(f"  [{i + 1}/{len(loading_steps)}]  {step}…",
-                           Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-                           QColor(Theme.ACCENT))
+        splash.showMessage(
+            f"  [{i + 1}/{len(loading_steps)}]  {step}…",
+            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+            QColor(Theme.ACCENT),
+        )
         QApplication.processEvents()
         time.sleep(0.4)
 

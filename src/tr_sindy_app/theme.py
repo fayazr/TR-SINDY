@@ -21,72 +21,72 @@ import matplotlib
 #  Palettes — aligned with the Turbulence Realm brand (gold / cream)
 # ---------------------------------------------------------------------
 class _Dark:
-    BG_BASE      = "#1a1d24"
-    BG_GRAD_TOP  = "#2c3038"
-    SURFACE      = "#23272f"
-    SURFACE_HI   = "#2c3038"
+    BG_BASE = "#1a1d24"
+    BG_GRAD_TOP = "#2c3038"
+    SURFACE = "#23272f"
+    SURFACE_HI = "#2c3038"
     SURFACE_GLOW = "#3a414c"
-    HAIRLINE     = "#3a3f48"
+    HAIRLINE = "#3a3f48"
     BORDER_HOVER = "#7a5a1d"
-    TEXT         = "#f6f3ec"
-    TEXT_MUTED   = "#b8b0a0"
-    TEXT_FAINT   = "#7a7468"
-    ACCENT       = "#c6993a"
-    ACCENT_2     = "#a67c2a"
-    ACCENT_DEEP  = "#7a5a1d"
-    MAGENTA      = "#F472B6"
-    AMBER        = "#c6993a"
-    DANGER       = "#F87171"
-    GOOD         = "#34D399"
+    TEXT = "#f6f3ec"
+    TEXT_MUTED = "#b8b0a0"
+    TEXT_FAINT = "#7a7468"
+    ACCENT = "#c6993a"
+    ACCENT_2 = "#a67c2a"
+    ACCENT_DEEP = "#7a5a1d"
+    MAGENTA = "#F472B6"
+    AMBER = "#c6993a"
+    DANGER = "#F87171"
+    GOOD = "#34D399"
     # Gradient endpoints for buttons / accents (gold-light → gold-dim)
     GRAD_ACCENT_1 = "#c6993a"
     GRAD_ACCENT_2 = "#7a5a1d"
     GRAD_VIOLET_1 = "#c6993a"
     GRAD_VIOLET_2 = "#a67c2a"
     # Glow colors (rgba)
-    GLOW_ACCENT   = "rgba(166, 124, 42, 0.35)"
-    GLOW_VIOLET   = "rgba(166, 124, 42, 0.25)"
-    GLOW_GOOD     = "rgba(52, 211, 153, 0.30)"
-    GLOW_AMBER    = "rgba(198, 153, 58, 0.30)"
-    GLOW_DANGER   = "rgba(248, 113, 113, 0.30)"
-    UI_FONT   = "DM Sans"
+    GLOW_ACCENT = "rgba(166, 124, 42, 0.35)"
+    GLOW_VIOLET = "rgba(166, 124, 42, 0.25)"
+    GLOW_GOOD = "rgba(52, 211, 153, 0.30)"
+    GLOW_AMBER = "rgba(198, 153, 58, 0.30)"
+    GLOW_DANGER = "rgba(248, 113, 113, 0.30)"
+    UI_FONT = "DM Sans"
     MONO_FONT = "JetBrains Mono"
-    BGR_ACCENT  = (166, 124, 42)
-    BGR_AMBER   = (198, 153, 58)
+    BGR_ACCENT = (166, 124, 42)
+    BGR_AMBER = (198, 153, 58)
     BGR_MAGENTA = (216, 79, 255)
 
 
 class _Light:
-    BG_BASE      = "#f6f3ec"
-    BG_GRAD_TOP  = "#efeae0"
-    SURFACE      = "#ffffff"
-    SURFACE_HI   = "#efeae0"
+    BG_BASE = "#f6f3ec"
+    BG_GRAD_TOP = "#efeae0"
+    SURFACE = "#ffffff"
+    SURFACE_HI = "#efeae0"
     SURFACE_GLOW = "#e9e2d3"
-    HAIRLINE     = "#e9e2d3"
+    HAIRLINE = "#e9e2d3"
     BORDER_HOVER = "#a67c2a"
-    TEXT         = "#1a1d24"
-    TEXT_MUTED   = "#5a606b"
-    TEXT_FAINT   = "#8b94a3"
-    ACCENT       = "#a67c2a"
-    ACCENT_2     = "#7a5a1d"
-    ACCENT_DEEP  = "#7a5a1d"
-    MAGENTA      = "#DB2777"
-    AMBER        = "#c6993a"
-    DANGER       = "#DC2626"
-    GOOD         = "#059669"
+    TEXT = "#1a1d24"
+    TEXT_MUTED = "#5a606b"
+    TEXT_FAINT = "#8b94a3"
+    ACCENT = "#a67c2a"
+    ACCENT_2 = "#7a5a1d"
+    ACCENT_DEEP = "#7a5a1d"
+    MAGENTA = "#DB2777"
+    AMBER = "#c6993a"
+    DANGER = "#DC2626"
+    GOOD = "#059669"
     GRAD_ACCENT_1 = "#c6993a"
     GRAD_ACCENT_2 = "#7a5a1d"
     GRAD_VIOLET_1 = "#c6993a"
     GRAD_VIOLET_2 = "#a67c2a"
-    GLOW_ACCENT   = "rgba(166, 124, 42, 0.18)"
-    GLOW_VIOLET   = "rgba(166, 124, 42, 0.12)"
-    GLOW_GOOD     = "rgba(5, 150, 105, 0.18)"
-    GLOW_AMBER    = "rgba(198, 153, 58, 0.18)"
-    GLOW_DANGER   = "rgba(220, 38, 38, 0.18)"
-    UI_FONT   = "DM Sans"
+    GLOW_ACCENT = "rgba(166, 124, 42, 0.18)"
+    GLOW_VIOLET = "rgba(166, 124, 42, 0.12)"
+    GLOW_GOOD = "rgba(5, 150, 105, 0.18)"
+    GLOW_AMBER = "rgba(198, 153, 58, 0.18)"
+    GLOW_DANGER = "rgba(220, 38, 38, 0.18)"
+    UI_FONT = "DM Sans"
     MONO_FONT = "JetBrains Mono"
-    BGR_ACCENT  = (166, 124, 42)
-    BGR_AMBER   = (198, 153, 58)
+    BGR_ACCENT = (166, 124, 42)
+    BGR_AMBER = (198, 153, 58)
     BGR_MAGENTA = (174, 31, 200)
 
 
@@ -574,6 +574,7 @@ def stylesheet() -> str:
 def apply_matplotlib_theme():
     """Style matplotlib to match the active console theme."""
     from matplotlib import font_manager
+
     fam = "DejaVu Sans"
     try:
         avail = {f.name for f in font_manager.fontManager.ttflist}
@@ -581,37 +582,40 @@ def apply_matplotlib_theme():
             fam = "DM Sans"
     except Exception:
         pass
-    matplotlib.rcParams.update({
-        "figure.facecolor":  Theme.SURFACE,
-        "axes.facecolor":    Theme.BG_BASE,
-        "savefig.facecolor": Theme.SURFACE,
-        "axes.edgecolor":    Theme.HAIRLINE,
-        "axes.labelcolor":   Theme.TEXT_MUTED,
-        "axes.titlecolor":   Theme.TEXT,
-        "text.color":        Theme.TEXT_MUTED,
-        "xtick.color":       Theme.TEXT_FAINT,
-        "ytick.color":       Theme.TEXT_FAINT,
-        "xtick.labelcolor":  Theme.TEXT_MUTED,
-        "ytick.labelcolor":  Theme.TEXT_MUTED,
-        "grid.color":        Theme.HAIRLINE,
-        "grid.linewidth":    0.7,
-        "grid.alpha":        0.5,
-        "axes.grid":         True,
-        "axes.spines.top":   False,
-        "axes.spines.right": False,
-        "font.family":       fam,
-        "font.size":         8.5,
-        "axes.titlesize":    10.5,
-        "axes.titleweight":  "bold",
-        "legend.framealpha": 0.0,
-        "legend.labelcolor": Theme.TEXT_MUTED,
-        "figure.autolayout": False,
-    })
+    matplotlib.rcParams.update(
+        {
+            "figure.facecolor": Theme.SURFACE,
+            "axes.facecolor": Theme.BG_BASE,
+            "savefig.facecolor": Theme.SURFACE,
+            "axes.edgecolor": Theme.HAIRLINE,
+            "axes.labelcolor": Theme.TEXT_MUTED,
+            "axes.titlecolor": Theme.TEXT,
+            "text.color": Theme.TEXT_MUTED,
+            "xtick.color": Theme.TEXT_FAINT,
+            "ytick.color": Theme.TEXT_FAINT,
+            "xtick.labelcolor": Theme.TEXT_MUTED,
+            "ytick.labelcolor": Theme.TEXT_MUTED,
+            "grid.color": Theme.HAIRLINE,
+            "grid.linewidth": 0.7,
+            "grid.alpha": 0.5,
+            "axes.grid": True,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "font.family": fam,
+            "font.size": 8.5,
+            "axes.titlesize": 10.5,
+            "axes.titleweight": "bold",
+            "legend.framealpha": 0.0,
+            "legend.labelcolor": Theme.TEXT_MUTED,
+            "figure.autolayout": False,
+        }
+    )
 
 
 def cv2_has_gui() -> bool:
     """True if the installed OpenCV build ships highgui (namedWindow/imshow)."""
     import cv2
+
     try:
         info = cv2.getBuildInformation()
     except Exception:

@@ -36,10 +36,18 @@ def strain_rate(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) 
     Syy = dv_dy
     Sxy = 0.5 * (du_dy + dv_dx)
     shear = 0.5 * (du_dy - dv_dx)  # rotation half
-    mag = np.sqrt(2 * Sxx ** 2 + 2 * Syy ** 2 + 4 * Sxy ** 2)
-    return {"Sxx": Sxx, "Syy": Syy, "Sxy": Sxy, "shear": shear,
-            "magnitude": mag, "du_dx": du_dx, "du_dy": du_dy,
-            "dv_dx": dv_dx, "dv_dy": dv_dy}
+    mag = np.sqrt(2 * Sxx**2 + 2 * Syy**2 + 4 * Sxy**2)
+    return {
+        "Sxx": Sxx,
+        "Syy": Syy,
+        "Sxy": Sxy,
+        "shear": shear,
+        "magnitude": mag,
+        "du_dx": du_dx,
+        "du_dy": du_dy,
+        "dv_dx": dv_dx,
+        "dv_dy": dv_dy,
+    }
 
 
 def divergence(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> np.ndarray:
@@ -47,7 +55,7 @@ def divergence(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -
 
 
 def velocity_magnitude(u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    return np.sqrt(u ** 2 + v ** 2)
+    return np.sqrt(u**2 + v**2)
 
 
 # ---------------------------------------------------------------------
@@ -64,7 +72,7 @@ def spatial_spectrum(field: np.ndarray) -> dict:
     ky = np.fft.fftfreq(h)
     kx = np.fft.fftfreq(w)
     KX, KY = np.meshgrid(kx, ky)
-    K = np.sqrt(KX ** 2 + KY ** 2)
+    K = np.sqrt(KX**2 + KY**2)
     kmax = min(h, w) // 2
     k_bins = np.linspace(0, np.max(K), kmax + 1)
     k_centres = 0.5 * (k_bins[:-1] + k_bins[1:])
@@ -107,8 +115,13 @@ def pod_decompose(stack: np.ndarray, n_modes: int = 10) -> dict:
     energies = eigvals[:n_modes]
     energies = np.maximum(energies, 0)
     cum = np.cumsum(energies) / (energies.sum() + 1e-30)
-    return {"modes": modes, "coefficients": coeffs, "energies": energies,
-            "cumulative": cum, "n_modes": n_modes}
+    return {
+        "modes": modes,
+        "coefficients": coeffs,
+        "energies": energies,
+        "cumulative": cum,
+        "n_modes": n_modes,
+    }
 
 
 # ---------------------------------------------------------------------
@@ -135,31 +148,42 @@ def dmd_decompose(stack: np.ndarray, n_modes: int = 10, svd_thresh: float = 1e-6
     # continuous-time eigenvalues assuming unit dt
     ct_eig = np.log(eigvals + 1e-30)
     amps = np.linalg.lstsq(modes, X1[:, 0], rcond=None)[0]
-    return {"modes": modes, "eigenvalues": eigvals, "ct_eigenvalues": ct_eig,
-            "amplitudes": amps, "n_modes": keep}
+    return {
+        "modes": modes,
+        "eigenvalues": eigvals,
+        "ct_eigenvalues": ct_eig,
+        "amplitudes": amps,
+        "n_modes": keep,
+    }
 
 
 # ---------------------------------------------------------------------
 #  Turbulence statistics
 # ---------------------------------------------------------------------
-def turbulence_statistics(u: np.ndarray, v: np.ndarray, nu: float = 1e-6,
-                          length_scale: float = 1.0) -> dict:
+def turbulence_statistics(
+    u: np.ndarray, v: np.ndarray, nu: float = 1e-6, length_scale: float = 1.0
+) -> dict:
     """Compute common turbulence statistics for a velocity field."""
     mag = velocity_magnitude(u, v)
     u_mean = float(np.mean(u))
     v_mean = float(np.mean(v))
     u_rms = float(np.sqrt(np.mean((u - u_mean) ** 2)))
     v_rms = float(np.sqrt(np.mean((v - v_mean) ** 2)))
-    tke = 0.5 * (u_rms ** 2 + v_rms ** 2)
-    u_rms_tot = np.sqrt(u_rms ** 2 + v_rms ** 2)
+    tke = 0.5 * (u_rms**2 + v_rms**2)
+    u_rms_tot = np.sqrt(u_rms**2 + v_rms**2)
     re = u_rms_tot * length_scale / max(nu, 1e-30)
     # Reynolds stress component
     uv = float(np.mean((u - u_mean) * (v - v_mean)))
     # turbulence intensity
     intensity = u_rms_tot / (np.mean(mag) + 1e-30)
     return {
-        "u_mean": u_mean, "v_mean": v_mean, "u_rms": u_rms, "v_rms": v_rms,
-        "tke": tke, "reynolds_number": float(re), "reynolds_stress_uv": uv,
+        "u_mean": u_mean,
+        "v_mean": v_mean,
+        "u_rms": u_rms,
+        "v_rms": v_rms,
+        "tke": tke,
+        "reynolds_number": float(re),
+        "reynolds_stress_uv": uv,
         "turbulence_intensity": float(intensity),
         "mean_magnitude": float(np.mean(mag)),
         "max_magnitude": float(np.max(mag)),
@@ -168,7 +192,7 @@ def turbulence_statistics(u: np.ndarray, v: np.ndarray, nu: float = 1e-6,
 
 def kinetic_energy(u: np.ndarray, v: np.ndarray, rho: float = 1.0) -> np.ndarray:
     """Per-pixel kinetic energy density 0.5 * rho * (u^2 + v^2)."""
-    return 0.5 * rho * (u ** 2 + v ** 2)
+    return 0.5 * rho * (u**2 + v**2)
 
 
 def structure_function(field: np.ndarray, max_sep: int = 10) -> dict:
@@ -177,12 +201,11 @@ def structure_function(field: np.ndarray, max_sep: int = 10) -> dict:
     s2 = np.zeros(n)
     for r in range(1, n + 1):
         diff = field[:, r:] - field[:, :-r]
-        s2[r - 1] = np.mean(diff ** 2)
+        s2[r - 1] = np.mean(diff**2)
     return {"r": np.arange(1, n + 1), "S2": s2}
 
 
-def structure_function_scaling(field: np.ndarray, max_sep: int = 10,
-                               order: int = 2) -> dict:
+def structure_function_scaling(field: np.ndarray, max_sep: int = 10, order: int = 2) -> dict:
     """Structure function S_p(r) of arbitrary order + scaling exponent.
 
     Computes the p-th order structure function S_p(r) = <|u(x+r) - u(x)|^p>
@@ -198,7 +221,7 @@ def structure_function_scaling(field: np.ndarray, max_sep: int = 10,
     sp = np.zeros(n)
     for r in range(1, n + 1):
         diff = np.abs(field[:, r:] - field[:, :-r])
-        sp[r - 1] = np.mean(diff ** order)
+        sp[r - 1] = np.mean(diff**order)
     r_arr = np.arange(1, n + 1, dtype=float)
     # Fit log(S_p) = zeta * log(r) + c in the inertial range (skip r=1 boundary)
     if n >= 4:
@@ -218,8 +241,7 @@ def structure_function_scaling(field: np.ndarray, max_sep: int = 10,
     return {"r": r_arr, f"S{order}": sp, "zeta": zeta, "r_squared": r_squared}
 
 
-def energy_spectrum(u: np.ndarray, v: np.ndarray,
-                    dx: float = 1.0, dy: float = 1.0) -> dict:
+def energy_spectrum(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> dict:
     """Isotropic kinetic energy spectrum E(k) from a 2-D velocity field.
 
     Computes the 2-D FFT of the velocity field, forms the kinetic energy
@@ -235,7 +257,7 @@ def energy_spectrum(u: np.ndarray, v: np.ndarray,
     kx = np.fft.fftfreq(w, d=dx)
     ky = np.fft.fftfreq(h, d=dy)
     KX, KY = np.meshgrid(kx, ky)
-    K = np.sqrt(KX ** 2 + KY ** 2)
+    K = np.sqrt(KX**2 + KY**2)
     kmax = min(h, w) // 2
     k_bins = np.linspace(0, np.max(K), kmax + 1)
     k_centres = 0.5 * (k_bins[:-1] + k_bins[1:])
@@ -258,16 +280,19 @@ def energy_spectrum(u: np.ndarray, v: np.ndarray,
     else:
         exponent = float("nan")
         r_squared = 0.0
-    return {"k": k_centres, "E": E, "kolmogorov_exponent": exponent,
-            "r_squared": r_squared}
+    return {"k": k_centres, "E": E, "kolmogorov_exponent": exponent, "r_squared": r_squared}
 
 
 def velocity_pdf(u: np.ndarray, v: np.ndarray, bins: int = 50) -> dict:
     """Probability distribution of velocity components."""
     hist_u, edges_u = np.histogram(u, bins=bins, density=True)
     hist_v, edges_v = np.histogram(v, bins=bins, density=True)
-    return {"u_centers": 0.5 * (edges_u[:-1] + edges_u[1:]), "u_pdf": hist_u,
-            "v_centers": 0.5 * (edges_v[:-1] + edges_v[1:]), "v_pdf": hist_v}
+    return {
+        "u_centers": 0.5 * (edges_u[:-1] + edges_u[1:]),
+        "u_pdf": hist_u,
+        "v_centers": 0.5 * (edges_v[:-1] + edges_v[1:]),
+        "v_pdf": hist_v,
+    }
 
 
 # ---------------------------------------------------------------------
@@ -275,14 +300,16 @@ def velocity_pdf(u: np.ndarray, v: np.ndarray, bins: int = 50) -> dict:
 # ---------------------------------------------------------------------
 def error_metrics(actual_u, actual_v, pred_u, pred_v) -> dict:
     """Comprehensive error metrics between actual and predicted fields."""
-    au = np.asarray(actual_u); av = np.asarray(actual_v)
-    pu = np.asarray(pred_u); pv = np.asarray(pred_v)
+    au = np.asarray(actual_u)
+    av = np.asarray(actual_v)
+    pu = np.asarray(pred_u)
+    pv = np.asarray(pred_v)
     du = au - pu
     dv = av - pv
-    err2 = du ** 2 + dv ** 2
+    err2 = du**2 + dv**2
     err = np.sqrt(err2)
-    mag_a = np.sqrt(au ** 2 + av ** 2)
-    mag_p = np.sqrt(pu ** 2 + pv ** 2)
+    mag_a = np.sqrt(au**2 + av**2)
+    mag_p = np.sqrt(pu**2 + pv**2)
     return {
         "mse": float(np.mean(err2)),
         "rmse": float(np.sqrt(np.mean(err2))),
@@ -302,18 +329,24 @@ def per_frame_errors(u_stack, v_stack, pred_stack) -> dict:
     """Per-frame RMSE / MSE / MAE time series."""
     rmses, mses, maes = [], [], []
     for f in range(u_stack.shape[0]):
-        m = error_metrics(u_stack[f], v_stack[f],
-                          pred_stack[f, ..., 0], pred_stack[f, ..., 1])
-        rmses.append(m["rmse"]); mses.append(m["mse"]); maes.append(m["mae"])
+        m = error_metrics(u_stack[f], v_stack[f], pred_stack[f, ..., 0], pred_stack[f, ..., 1])
+        rmses.append(m["rmse"])
+        mses.append(m["mse"])
+        maes.append(m["mae"])
     return {"rmse": np.array(rmses), "mse": np.array(mses), "mae": np.array(maes)}
 
 
 # ---------------------------------------------------------------------
 #  Region-based analysis
 # ---------------------------------------------------------------------
-def region_statistics(u: np.ndarray, v: np.ndarray,
-                      region: Optional[tuple] = None, dx: float = 1.0,
-                      dy: float = 1.0, nu: float = 1e-6) -> dict:
+def region_statistics(
+    u: np.ndarray,
+    v: np.ndarray,
+    region: Optional[tuple] = None,
+    dx: float = 1.0,
+    dy: float = 1.0,
+    nu: float = 1e-6,
+) -> dict:
     """Compute statistics over a sub-region (x0, y0, x1, y1) of the field."""
     if region is not None:
         x0, y0, x1, y1 = region

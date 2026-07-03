@@ -30,7 +30,9 @@ def _git_commit() -> str:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
             cwd=os.path.dirname(os.path.abspath(__file__)),
         )
         if result.returncode == 0:
@@ -45,7 +47,9 @@ def _git_dirty() -> bool:
     try:
         result = subprocess.run(
             ["git", "status", "--porcelain"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
             cwd=os.path.dirname(os.path.abspath(__file__)),
         )
         return result.returncode == 0 and bool(result.stdout.strip())
@@ -57,11 +61,21 @@ def _package_versions() -> dict:
     """Return versions of key scientific packages."""
     versions = {}
     packages = [
-        "numpy", "scipy", "pandas", "matplotlib", "cv2",
-        "pysindy", "h5py", "pyarrow", "torch", "torchvision",
-        "onnx", "PyQt6",
+        "numpy",
+        "scipy",
+        "pandas",
+        "matplotlib",
+        "cv2",
+        "pysindy",
+        "h5py",
+        "pyarrow",
+        "torch",
+        "torchvision",
+        "onnx",
+        "PyQt6",
     ]
     from importlib.metadata import PackageNotFoundError, version
+
     for pkg in packages:
         try:
             versions[pkg] = version(pkg)
@@ -131,4 +145,5 @@ def collect_provenance(
 
 def _iso_timestamp() -> str:
     from datetime import datetime, timezone
+
     return datetime.now(timezone.utc).isoformat()

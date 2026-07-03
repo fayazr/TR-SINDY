@@ -47,6 +47,7 @@ class GlassBackground(QtWidgets.QWidget):
     def _generate_orbs(self):
         """Generate static orb positions/sizes/colors."""
         import random
+
         rng = random.Random(42)  # deterministic
         orbs = []
         colors = [
@@ -58,14 +59,16 @@ class GlassBackground(QtWidgets.QWidget):
             (Theme.GOOD, 0.12),
         ]
         for i in range(6):
-            orbs.append({
-                "x": rng.uniform(0.05, 0.95),
-                "y": rng.uniform(0.05, 0.95),
-                "r": rng.uniform(180, 400),
-                "color": colors[i % len(colors)],
-                "phase": rng.uniform(0, 2 * math.pi),
-                "speed": rng.uniform(0.2, 0.5),
-            })
+            orbs.append(
+                {
+                    "x": rng.uniform(0.05, 0.95),
+                    "y": rng.uniform(0.05, 0.95),
+                    "r": rng.uniform(180, 400),
+                    "color": colors[i % len(colors)],
+                    "phase": rng.uniform(0, 2 * math.pi),
+                    "speed": rng.uniform(0.2, 0.5),
+                }
+            )
         return orbs
 
     def _tick(self):
@@ -86,19 +89,15 @@ class GlassBackground(QtWidgets.QWidget):
 
         # Glowing orbs (slowly drifting)
         for orb in self._orbs:
-            cx = orb["x"] * w + math.sin(self._anim_phase * orb["speed"]
-                                         + orb["phase"]) * 30
-            cy = orb["y"] * h + math.cos(self._anim_phase * orb["speed"]
-                                         + orb["phase"] * 1.3) * 20
+            cx = orb["x"] * w + math.sin(self._anim_phase * orb["speed"] + orb["phase"]) * 30
+            cy = orb["y"] * h + math.cos(self._anim_phase * orb["speed"] + orb["phase"] * 1.3) * 20
             r = orb["r"]
             color_hex, alpha = orb["color"]
             # Parse hex color
             c = QColor(color_hex)
             glow = QRadialGradient(cx, cy, r)
-            glow.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(),
-                                        int(255 * alpha)))
-            glow.setColorAt(0.5, QColor(c.red(), c.green(), c.blue(),
-                                        int(255 * alpha * 0.3)))
+            glow.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), int(255 * alpha)))
+            glow.setColorAt(0.5, QColor(c.red(), c.green(), c.blue(), int(255 * alpha * 0.3)))
             glow.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0))
             pr.setPen(Qt.PenStyle.NoPen)
             pr.setBrush(QBrush(glow))

@@ -22,9 +22,12 @@ class TestPresets:
 
     def test_save_and_load_preset(self, tmp_path, monkeypatch):
         monkeypatch.setattr(project, "PRESETS_DIR", str(tmp_path / "presets"))
-        p = project.Preset("test-preset", "a test",
-                           optical_flow={"backend": "farneback"},
-                           sindy={"library": "polynomial"})
+        p = project.Preset(
+            "test-preset",
+            "a test",
+            optical_flow={"backend": "farneback"},
+            sindy={"library": "polynomial"},
+        )
         project.save_preset(p)
         loaded = project.load_preset("test-preset")
         assert loaded.name == "test-preset"
@@ -66,8 +69,7 @@ class TestProcessingHistory:
 # ---------------------------------------------------------------------
 class TestProjectSaveLoad:
     def test_save_and_load_roundtrip(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(project, "RECENT_FILE",
-                            str(tmp_path / "recent.json"))
+        monkeypatch.setattr(project, "RECENT_FILE", str(tmp_path / "recent.json"))
         state = {
             "video_file": "test.mp4",
             "roi_box": [10, 20, 100, 200],
@@ -87,8 +89,7 @@ class TestProjectSaveLoad:
         assert loaded["optical_flow"]["backend"] == "farneback"
 
     def test_bundles_memmaps(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(project, "RECENT_FILE",
-                            str(tmp_path / "recent.json"))
+        monkeypatch.setattr(project, "RECENT_FILE", str(tmp_path / "recent.json"))
         # Create a fake memmap file in a subdirectory (not the project dir)
         mmap_dir = tmp_path / "mmaps"
         mmap_dir.mkdir()
@@ -98,9 +99,7 @@ class TestProjectSaveLoad:
 
         state = {"video_file": "v.mp4"}
         proj_path = str(tmp_path / "bundled.trsindy")
-        project.save_project(proj_path, state,
-                             mmap_paths={"u": mmap_path},
-                             bundle_mmaps=True)
+        project.save_project(proj_path, state, mmap_paths={"u": mmap_path}, bundle_mmaps=True)
         loaded = project.load_project(proj_path)
         assert "u" in loaded["bundled_mmaps"]
         assert os.path.exists(loaded["bundled_mmaps"]["u"])

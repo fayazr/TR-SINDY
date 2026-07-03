@@ -24,9 +24,10 @@ DEFAULTS = {
 def load_settings() -> dict:
     """Load settings from QSettings, falling back to defaults."""
     qs = QtCore.QSettings("TurbulenceRealm", "TR-SINDy")
-    return {key: qs.value(key, default, type=str if isinstance(default, str)
-                          else type(default))
-            for key, default in DEFAULTS.items()}
+    return {
+        key: qs.value(key, default, type=str if isinstance(default, str) else type(default))
+        for key, default in DEFAULTS.items()
+    }
 
 
 def save_settings(settings: dict) -> None:
@@ -57,6 +58,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
         # default backend
         from .optical_flow import available_backends
+
         self.backend_combo = QtWidgets.QComboBox()
         for b in available_backends():
             self.backend_combo.addItem(b)
@@ -92,8 +94,9 @@ class SettingsDialog(QtWidgets.QDialog):
 
         # buttons
         bb = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok |
-            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         layout.addRow(bb)

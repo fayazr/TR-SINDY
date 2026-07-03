@@ -48,6 +48,7 @@ def available_backends() -> list[str]:
     if _AVAILABLE_BACKENDS is not None:
         return _AVAILABLE_BACKENDS
     import importlib.util
+
     backends = ["farneback", "lucas_kanade", "tvl1"]
     if importlib.util.find_spec("torch") and importlib.util.find_spec("torchvision"):
         backends.append("raft")
@@ -61,6 +62,7 @@ def available_backends() -> list[str]:
 def has_torch() -> bool:
     try:
         import torch  # noqa: F401
+
         return True
     except Exception:
         return False
@@ -70,24 +72,28 @@ def has_torch() -> bool:
 #  Single-pair flow estimators
 # ---------------------------------------------------------------------
 def farneback(prev_gray, curr_gray, params: Optional[dict] = None) -> np.ndarray:
-    p = dict(pyr_scale=0.3, levels=7, winsize=21, iterations=7,
-             poly_n=7, poly_sigma=1.1, flags=0)
+    p = dict(pyr_scale=0.3, levels=7, winsize=21, iterations=7, poly_n=7, poly_sigma=1.1, flags=0)
     if params:
         p.update(params)
     return cv2.calcOpticalFlowFarneback(prev_gray, curr_gray, None, **p)
 
 
-def lucas_kanade(prev_gray, curr_gray, params: Optional[dict] = None,
-                 grid_step: int = 8) -> np.ndarray:
+def lucas_kanade(
+    prev_gray, curr_gray, params: Optional[dict] = None, grid_step: int = 8
+) -> np.ndarray:
     """Sparse Lucas-Kanade feature tracking interpolated onto a dense grid."""
-    p = dict(winSize=(21, 21), maxLevel=5,
-             criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+    p = dict(
+        winSize=(21, 21),
+        maxLevel=5,
+        criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
+    )
     if params:
         p.update(params)
     h, w = prev_gray.shape[:2]
     ys, xs = np.mgrid[0:h, 0:w]
     pts0 = np.ascontiguousarray(
-        np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)[::grid_step])
+        np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)[::grid_step]
+    )
     pts1, st, _err = cv2.calcOpticalFlowPyrLK(prev_gray, curr_gray, pts0, None, **p)
     if pts1 is None:
         return np.zeros((h, w, 2), np.float32)
@@ -103,13 +109,17 @@ def lucas_kanade(prev_gray, curr_gray, params: Optional[dict] = None,
         grid = None
         if hasattr(cv2, "gridData"):
             try:
-                grid = cv2.gridData((src.astype(np.float32),), vals.astype(np.float32),
-                                    (gx.astype(np.float32), gy.astype(np.float32)),
-                                    interpolation=cv2.INTER_CUBIC)
+                grid = cv2.gridData(
+                    (src.astype(np.float32),),
+                    vals.astype(np.float32),
+                    (gx.astype(np.float32), gy.astype(np.float32)),
+                    interpolation=cv2.INTER_CUBIC,
+                )
             except Exception:
                 grid = None
         if grid is None:
             from .quality import rbf_interpolate
+
             grid = rbf_interpolate(src, vals, gx, gy)
         flow[..., ch] = grid
     return flow
@@ -149,6 +159,7 @@ _DL_CACHE = _DLCache()
 def _load_dl_model(name: str):
     import torch
     from torchvision.models.optical_flow import raft_large, raft_small
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if name == "raft":
         model = raft_large(weights="DEFAULT", progress=False).to(device).eval()
@@ -170,6 +181,7 @@ def _raft_like(prev_gray, curr_gray, name: str = "raft") -> np.ndarray:
     inference, then crop the flow back to the original size.
     """
     import torch
+
     if _DL_CACHE.model is None or _DL_CACHE.name != name:
         _load_dl_model(name)
     model, device = _DL_CACHE.model, _DL_CACHE.device
@@ -211,21 +223,23 @@ _BACKENDS: dict[str, Callable] = {
 }
 
 
-def compute_pair(prev_gray, curr_gray, backend: str = "farneback",
-                 params: Optional[dict] = None) -> np.ndarray:
+def compute_pair(
+    prev_gray, curr_gray, backend: str = "farneback", params: Optional[dict] = None
+) -> np.ndarray:
     fn = _BACKENDS.get(backend)
     if fn is None:
-        raise ValueError(f"Unknown optical-flow backend: {backend!r}. "
-                         f"Available: {available_backends()}")
+        raise ValueError(
+            f"Unknown optical-flow backend: {backend!r}. Available: {available_backends()}"
+        )
     return fn(prev_gray, curr_gray, params)
 
 
 # ---------------------------------------------------------------------
 #  Multi-scale pyramid wrapper
 # ---------------------------------------------------------------------
-def compute_pair_multiscale(prev_gray, curr_gray, backend: str = "farneback",
-                            params: Optional[dict] = None,
-                            levels: int = 3) -> np.ndarray:
+def compute_pair_multiscale(
+    prev_gray, curr_gray, backend: str = "farneback", params: Optional[dict] = None, levels: int = 3
+) -> np.ndarray:
     """Coarse-to-fine pyramid flow estimation.
 
     Computes flow at the coarsest level, warps the second image towards the
@@ -247,10 +261,12 @@ def compute_pair_multiscale(prev_gray, curr_gray, backend: str = "farneback",
     for lvl in range(levels - 2, -1, -1):
         h_l, w_l = pyr_prev[lvl].shape[:2]
         flow = cv2.resize(flow, (w_l, h_l), interpolation=cv2.INTER_CUBIC) * 2.0
-        warped = cv2.remap(pyr_curr[lvl],
-                           (np.arange(w_l)[None, :] + flow[..., 0]).astype(np.float32),
-                           (np.arange(h_l)[:, None] + flow[..., 1]).astype(np.float32),
-                           cv2.INTER_LINEAR)
+        warped = cv2.remap(
+            pyr_curr[lvl],
+            (np.arange(w_l)[None, :] + flow[..., 0]).astype(np.float32),
+            (np.arange(h_l)[:, None] + flow[..., 1]).astype(np.float32),
+            cv2.INTER_LINEAR,
+        )
         fine = compute_pair(pyr_prev[lvl], warped, backend, params)
         flow = flow + fine
     return flow
@@ -259,8 +275,9 @@ def compute_pair_multiscale(prev_gray, curr_gray, backend: str = "farneback",
 # ---------------------------------------------------------------------
 #  Temporal smoothing
 # ---------------------------------------------------------------------
-def temporal_smooth(stack: np.ndarray, method: str = "ema",
-                    alpha: float = 0.6, window: int = 3) -> np.ndarray:
+def temporal_smooth(
+    stack: np.ndarray, method: str = "ema", alpha: float = 0.6, window: int = 3
+) -> np.ndarray:
     """Smooth a flow stack (T, H, W, 2) across the time axis.
 
     methods:
@@ -289,10 +306,9 @@ def _moving_avg(x: np.ndarray, k: int) -> np.ndarray:
     t = x.shape[0]
     out = np.empty_like(x)
     pad = k // 2
-    xp = np.concatenate([np.repeat(x[:1], pad, axis=0), x,
-                         np.repeat(x[-1:], pad, axis=0)], axis=0)
+    xp = np.concatenate([np.repeat(x[:1], pad, axis=0), x, np.repeat(x[-1:], pad, axis=0)], axis=0)
     for i in range(t):
-        out[i] = xp[i:i + k].mean(axis=0)
+        out[i] = xp[i : i + k].mean(axis=0)
     return out
 
 
@@ -305,9 +321,18 @@ def forward_backward_error(prev_gray, curr_gray, flow: np.ndarray) -> np.ndarray
     Computes flow from curr->prev and measures the endpoint mismatch.
     Returns an (H, W) array of endpoint errors in pixels.
     """
-    fb = cv2.calcOpticalFlowFarneback(curr_gray, prev_gray, None,
-                                      pyr_scale=0.3, levels=5, winsize=15,
-                                      iterations=3, poly_n=5, poly_sigma=1.1, flags=0)
+    fb = cv2.calcOpticalFlowFarneback(
+        curr_gray,
+        prev_gray,
+        None,
+        pyr_scale=0.3,
+        levels=5,
+        winsize=15,
+        iterations=3,
+        poly_n=5,
+        poly_sigma=1.1,
+        flags=0,
+    )
     h, w = flow.shape[:2]
     xs, ys = np.meshgrid(np.arange(w), np.arange(h))
     fwd = flow
@@ -341,7 +366,7 @@ class FlowConfig:
     backend_params: dict = field(default_factory=dict)
     multiscale: bool = False
     multiscale_levels: int = 3
-    temporal_smoothing: str = "none"      # none|ema|moving
+    temporal_smoothing: str = "none"  # none|ema|moving
     temporal_alpha: float = 0.6
     temporal_window: int = 3
     enable_gauss: bool = False
@@ -358,9 +383,13 @@ def _denoise(gray, cfg: FlowConfig):
     if cfg.enable_gauss:
         gray = cv2.GaussianBlur(gray, (cfg.gauss_ksize, cfg.gauss_ksize), cfg.gauss_sigma)
     if cfg.enable_nlm:
-        gray = cv2.fastNlMeansDenoising(gray, None, h=cfg.nlm_h,
-                                        templateWindowSize=cfg.nlm_template,
-                                        searchWindowSize=cfg.nlm_search)
+        gray = cv2.fastNlMeansDenoising(
+            gray,
+            None,
+            h=cfg.nlm_h,
+            templateWindowSize=cfg.nlm_template,
+            searchWindowSize=cfg.nlm_search,
+        )
     return gray
 
 
@@ -394,11 +423,15 @@ def _close_memmap(mm) -> None:
     gc.collect()
 
 
-def process_video(video_file: str, roi_box, meters_per_pixel: float,
-                  cfg: FlowConfig, mmap_paths: dict,
-                  progress_cb: Optional[Callable[[int, int, str], None]] = None,
-                  preview_cb: Optional[Callable[[np.ndarray, int], None]] = None
-                  ) -> dict:
+def process_video(
+    video_file: str,
+    roi_box,
+    meters_per_pixel: float,
+    cfg: FlowConfig,
+    mmap_paths: dict,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    preview_cb: Optional[Callable[[np.ndarray, int], None]] = None,
+) -> dict:
     """Run dense optical flow over a video ROI and stream results to memmaps.
 
     mmap_paths must contain 'u', 'v', 'frames' absolute .dat paths.
@@ -421,17 +454,18 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
     for key in ("u", "v", "frames"):
         _safe_remove(mmap_paths[key])
 
-    u_mmap = np.memmap(mmap_paths["u"], dtype=np.float32, mode="w+",
-                       shape=(n_frames, roi_h, roi_w))
-    v_mmap = np.memmap(mmap_paths["v"], dtype=np.float32, mode="w+",
-                       shape=(n_frames, roi_h, roi_w))
-    frame_mmap = np.memmap(mmap_paths["frames"], dtype=np.uint8, mode="w+",
-                           shape=(n_frames, roi_h, roi_w))
+    u_mmap = np.memmap(mmap_paths["u"], dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
+    v_mmap = np.memmap(mmap_paths["v"], dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
+    frame_mmap = np.memmap(
+        mmap_paths["frames"], dtype=np.uint8, mode="w+", shape=(n_frames, roi_h, roi_w)
+    )
 
     ret, prev_full = cap.read()
     if not ret:
         cap.release()
-        _close_memmap(u_mmap); _close_memmap(v_mmap); _close_memmap(frame_mmap)
+        _close_memmap(u_mmap)
+        _close_memmap(v_mmap)
+        _close_memmap(frame_mmap)
         raise RuntimeError("Could not read first frame from video.")
     prev_gray = _denoise(cv2.cvtColor(prev_full[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
 
@@ -447,8 +481,9 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
                 break
             curr_gray = _denoise(cv2.cvtColor(frame[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
             if cfg.multiscale:
-                flow = compute_pair_multiscale(prev_gray, curr_gray, cfg.backend,
-                                               cfg.backend_params, cfg.multiscale_levels)
+                flow = compute_pair_multiscale(
+                    prev_gray, curr_gray, cfg.backend, cfg.backend_params, cfg.multiscale_levels
+                )
             else:
                 flow = compute_pair(prev_gray, curr_gray, cfg.backend, cfg.backend_params)
             if do_smooth:
@@ -477,8 +512,7 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
 
     if do_smooth and raw_stack:
         stack = np.stack(raw_stack, axis=0)
-        sm = temporal_smooth(stack, cfg.temporal_smoothing,
-                             cfg.temporal_alpha, cfg.temporal_window)
+        sm = temporal_smooth(stack, cfg.temporal_smoothing, cfg.temporal_alpha, cfg.temporal_window)
         for j in range(sm.shape[0]):
             u_mmap[j] = sm[j, ..., 0] * meters_per_pixel * fps
             v_mmap[j] = sm[j, ..., 1] * meters_per_pixel * fps
@@ -487,11 +521,17 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
     u_mmap.flush()
     v_mmap.flush()
     frame_mmap.flush()
-    _close_memmap(u_mmap); _close_memmap(v_mmap); _close_memmap(frame_mmap)
+    _close_memmap(u_mmap)
+    _close_memmap(v_mmap)
+    _close_memmap(frame_mmap)
 
     return {
-        "frames": frames_written, "roi_h": roi_h, "roi_w": roi_w, "FPS": fps,
-        "backend": cfg.backend, "multiscale": cfg.multiscale,
+        "frames": frames_written,
+        "roi_h": roi_h,
+        "roi_w": roi_w,
+        "FPS": fps,
+        "backend": cfg.backend,
+        "multiscale": cfg.multiscale,
         "temporal_smoothing": cfg.temporal_smoothing,
         "quality_log": quality_log,
     }
@@ -500,6 +540,7 @@ def process_video(video_file: str, roi_box, meters_per_pixel: float,
 def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     """Compose an HSV + quiver preview frame (BGR) for live display."""
     from .theme import Theme
+
     rgb_disp = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
     hsv = np.zeros_like(rgb_disp)
@@ -513,7 +554,7 @@ def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     ygrid, xgrid = np.mgrid[0:h:grid_step, 0:w:grid_step]
     uf = flow[..., 0][ygrid, xgrid]
     vf = flow[..., 1][ygrid, xgrid]
-    for (x, y, du, dv) in zip(xgrid.ravel(), ygrid.ravel(), uf.ravel(), vf.ravel()):
+    for x, y, du, dv in zip(xgrid.ravel(), ygrid.ravel(), uf.ravel(), vf.ravel()):
         tip = (int(round(x + du * 2)), int(round(y + dv * 2)))
         cv2.arrowedLine(preview, (int(x), int(y)), tip, Theme.BGR_MAGENTA, 1, tipLength=0.28)
     return preview

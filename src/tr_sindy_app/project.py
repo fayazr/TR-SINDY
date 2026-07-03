@@ -45,14 +45,19 @@ class Preset:
 
     @classmethod
     def from_dict(cls, d: dict) -> Preset:
-        return cls(**{k: d.get(k) for k in
-                      ("name", "description", "optical_flow", "sindy", "visualization")})
+        return cls(
+            **{
+                k: d.get(k)
+                for k in ("name", "description", "optical_flow", "sindy", "visualization")
+            }
+        )
 
 
 def list_presets() -> list[str]:
     os.makedirs(PRESETS_DIR, exist_ok=True)
-    return sorted(f[:-len(PROJECT_EXT)] for f in os.listdir(PRESETS_DIR)
-                  if f.endswith(PROJECT_EXT))
+    return sorted(
+        f[: -len(PROJECT_EXT)] for f in os.listdir(PRESETS_DIR) if f.endswith(PROJECT_EXT)
+    )
 
 
 def load_preset(name: str) -> Preset:
@@ -79,21 +84,40 @@ def delete_preset(name: str) -> None:
 
 # A few built-in presets for common scenarios.
 BUILTIN_PRESETS = [
-    Preset("farneback-default", "Classic Farneback + polynomial SINDy",
-           optical_flow={"backend": "farneback", "multiscale": False,
-                         "temporal_smoothing": "none"},
-           sindy={"library": "polynomial", "degree": 3, "threshold": 0.07}),
-    Preset("tvl1-turbulent", "TV-L1 flow for turbulent, high-gradient video",
-           optical_flow={"backend": "tvl1", "multiscale": True,
-                         "temporal_smoothing": "ema", "temporal_alpha": 0.6},
-           sindy={"library": "combined", "degree": 3, "threshold": 0.05}),
-    Preset("raft-precise", "RAFT deep-learning flow (needs torch) + Fourier SINDy",
-           optical_flow={"backend": "raft", "multiscale": False,
-                         "temporal_smoothing": "moving", "temporal_window": 3},
-           sindy={"library": "fourier", "n_freq": 2, "threshold": 0.05}),
-    Preset("lk-fast", "Lucas-Kanade sparse flow for quick previews",
-           optical_flow={"backend": "lucas_kanade", "multiscale": False},
-           sindy={"library": "polynomial", "degree": 2, "threshold": 0.1}),
+    Preset(
+        "farneback-default",
+        "Classic Farneback + polynomial SINDy",
+        optical_flow={"backend": "farneback", "multiscale": False, "temporal_smoothing": "none"},
+        sindy={"library": "polynomial", "degree": 3, "threshold": 0.07},
+    ),
+    Preset(
+        "tvl1-turbulent",
+        "TV-L1 flow for turbulent, high-gradient video",
+        optical_flow={
+            "backend": "tvl1",
+            "multiscale": True,
+            "temporal_smoothing": "ema",
+            "temporal_alpha": 0.6,
+        },
+        sindy={"library": "combined", "degree": 3, "threshold": 0.05},
+    ),
+    Preset(
+        "raft-precise",
+        "RAFT deep-learning flow (needs torch) + Fourier SINDy",
+        optical_flow={
+            "backend": "raft",
+            "multiscale": False,
+            "temporal_smoothing": "moving",
+            "temporal_window": 3,
+        },
+        sindy={"library": "fourier", "n_freq": 2, "threshold": 0.05},
+    ),
+    Preset(
+        "lk-fast",
+        "Lucas-Kanade sparse flow for quick previews",
+        optical_flow={"backend": "lucas_kanade", "multiscale": False},
+        sindy={"library": "polynomial", "degree": 2, "threshold": 0.1},
+    ),
 ]
 
 
@@ -124,8 +148,7 @@ class ProcessingHistory:
     def __init__(self):
         self.entries: list[HistoryEntry] = []
 
-    def log(self, step: str, params: dict, status: str = "ok",
-            notes: str = "") -> None:
+    def log(self, step: str, params: dict, status: str = "ok", notes: str = "") -> None:
         self.entries.append(HistoryEntry(time.time(), step, params, status, notes))
 
     def to_list(self) -> list[dict]:
@@ -139,16 +162,19 @@ class ProcessingHistory:
         return h
 
     def summary(self) -> str:
-        return "\n".join(f"{time.strftime('%H:%M:%S', time.localtime(e.timestamp))}  "
-                         f"{e.step:20s} {e.status:6s} {e.notes}" for e in self.entries)
+        return "\n".join(
+            f"{time.strftime('%H:%M:%S', time.localtime(e.timestamp))}  "
+            f"{e.step:20s} {e.status:6s} {e.notes}"
+            for e in self.entries
+        )
 
 
 # ---------------------------------------------------------------------
 #  Project save/load
 # ---------------------------------------------------------------------
-def save_project(path: str, project_state: dict,
-                 mmap_paths: Optional[dict] = None,
-                 bundle_mmaps: bool = True) -> str:
+def save_project(
+    path: str, project_state: dict, mmap_paths: Optional[dict] = None, bundle_mmaps: bool = True
+) -> str:
     """Write a .trsindy project file.
 
     project_state should contain: video_file, roi_box, calibration_*,

@@ -75,16 +75,19 @@ class QtLogHandler(logging.Handler):
     def __init__(self, text_widget) -> None:
         super().__init__()
         self._widget = text_widget
-        self.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s",
-                                            _LOG_DATEFMT))
+        self.setFormatter(
+            logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", _LOG_DATEFMT)
+        )
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             from PyQt6.QtCore import Q_ARG, QMetaObject, Qt
+
             msg = self.format(record)
             # QPlainTextEdit.appendPlainText is thread-safe via invokeMethod.
             QMetaObject.invokeMethod(
-                self._widget, "appendPlainText",
+                self._widget,
+                "appendPlainText",
                 Qt.ConnectionType.QueuedConnection,
                 Q_ARG(str, msg),
             )

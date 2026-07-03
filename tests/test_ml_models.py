@@ -30,6 +30,7 @@ class TestTorchAvailability:
 class TestSetSeed:
     def test_reproducible_weights(self):
         import torch
+
         ml_models.set_seed(42)
         a = torch.randn(3, 3)
         ml_models.set_seed(42)
@@ -44,8 +45,7 @@ class TestExportModel:
         import torch
 
         ml_models.set_seed(0)
-        model = ml_models.FlowVAE(latent_dim=4, hidden=16,
-                                  lr=1e-3, epochs=1, device="cpu")
+        model = ml_models.FlowVAE(latent_dim=4, hidden=16, lr=1e-3, epochs=1, device="cpu")
         # FlowVAE.fit() takes snapshots (n_samples, dim)
         snapshots = np.random.randn(10, 8).astype(np.float32)
         model.fit(snapshots)
@@ -65,11 +65,9 @@ class TestExportModel:
 
     def test_export_torchscript(self, tmp_path):
         ml_models.set_seed(0)
-        model = ml_models.DeepONet(n_sensors=16, trunk_in=2, hidden=16,
-                                   lr=1e-3, device="cpu")
+        model = ml_models.DeepONet(n_sensors=16, trunk_in=2, hidden=16, lr=1e-3, device="cpu")
         path = str(tmp_path / "deepo")
-        report = ml_models.export_model(model, path,
-                                        formats=("pt", "torchscript"))
+        report = ml_models.export_model(model, path, formats=("pt", "torchscript"))
         assert report["pt"]["status"] == "ok"
         # TorchScript may or may not succeed depending on model complexity.
         if "torchscript" in report and report["torchscript"].get("status") == "ok":
@@ -79,13 +77,11 @@ class TestExportModel:
 
     def test_export_report_structure(self, tmp_path):
         ml_models.set_seed(0)
-        model = ml_models.FlowVAE(latent_dim=4, hidden=16,
-                                  lr=1e-3, epochs=1, device="cpu")
+        model = ml_models.FlowVAE(latent_dim=4, hidden=16, lr=1e-3, epochs=1, device="cpu")
         snapshots = np.random.randn(10, 8).astype(np.float32)
         model.fit(snapshots)
         path = str(tmp_path / "report_test.pt")
-        report = ml_models.export_model(model, path, formats=("pt",),
-                                        metadata={"test": True})
+        report = ml_models.export_model(model, path, formats=("pt",), metadata={"test": True})
         assert isinstance(report, dict)
         assert "pt" in report
 
@@ -132,9 +128,8 @@ class TestFNO2D:
         """A linear network (the old bug) cannot fit y = x**2."""
         ml_models.set_seed(0)
         X = np.random.randn(40, 1, 12, 10).astype(np.float32)
-        Y = X ** 2
-        fno = ml_models.FNO2D(modes=4, width=8, n_layers=2, lr=5e-3,
-                              device="cpu")
+        Y = X**2
+        fno = ml_models.FNO2D(modes=4, width=8, n_layers=2, lr=5e-3, device="cpu")
         res = fno.fit(X, Y, epochs=40, val_frac=0.0)
         assert res["loss_history"][-1] < 0.5 * res["loss_history"][0]
         pred = fno.predict(X[:4])
@@ -218,8 +213,7 @@ class TestFlowVAE:
 class TestDeepONet:
     def test_multi_output(self):
         ml_models.set_seed(0)
-        don = ml_models.DeepONet(n_sensors=10, trunk_in=2, hidden=16,
-                                 out_dim=2, device="cpu")
+        don = ml_models.DeepONet(n_sensors=10, trunk_in=2, hidden=16, out_dim=2, device="cpu")
         U = np.random.randn(64, 10).astype(np.float32)
         Y = np.random.randn(64, 2).astype(np.float32)
         S = np.random.randn(64, 2).astype(np.float32)
@@ -232,9 +226,9 @@ class TestDeepONet:
 class TestMCDropout:
     def test_nonzero_std_with_dropout(self):
         import torch.nn as nn
+
         ml_models.set_seed(0)
-        model = nn.Sequential(nn.Linear(4, 16), nn.ReLU(),
-                              nn.Dropout(0.5), nn.Linear(16, 2))
+        model = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Dropout(0.5), nn.Linear(16, 2))
         X = np.random.randn(8, 4).astype(np.float32)
         mean, std = ml_models.mc_dropout_uncertainty(model, X, n_passes=10)
         assert mean.shape == (8, 2)
@@ -242,6 +236,7 @@ class TestMCDropout:
 
     def test_zero_std_without_dropout(self):
         import torch.nn as nn
+
         model = nn.Sequential(nn.Linear(4, 2))
         X = np.random.randn(8, 4).astype(np.float32)
         _, std = ml_models.mc_dropout_uncertainty(model, X, n_passes=5)
@@ -257,8 +252,9 @@ class TestGrangerCausality:
         for i in range(1, 300):
             y[i] = 0.5 * y[i - 1] + 0.8 * x[i - 1] + 0.1 * rng.standard_normal()
         f, p = ml_models.granger_causality(x, y, max_lag=3, return_pvalue=True)
-        f0, p0 = ml_models.granger_causality(rng.standard_normal(300), y,
-                                             max_lag=3, return_pvalue=True)
+        f0, p0 = ml_models.granger_causality(
+            rng.standard_normal(300), y, max_lag=3, return_pvalue=True
+        )
         assert f > f0
         assert p < 0.01
         assert p0 > 0.05

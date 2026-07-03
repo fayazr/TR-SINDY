@@ -44,6 +44,7 @@ try:
         PolynomialLibrary,
     )
     from pysindy.optimizers import FROLS, SR3, STLSQ
+
     try:
         from pysindy.optimizers import EnsembleOptimizer
     except Exception:
@@ -80,8 +81,9 @@ def has_pysindy() -> bool:
 # ---------------------------------------------------------------------
 #  Library construction
 # ---------------------------------------------------------------------
-def build_library(kind: str, degree: int = 3, n_freq: int = 1,
-                  custom_functions: Optional[list] = None):
+def build_library(
+    kind: str, degree: int = 3, n_freq: int = 1, custom_functions: Optional[list] = None
+):
     """Construct a pysindy feature library by name."""
     if not _HAS_PYSINDY:
         raise RuntimeError("pysindy is required for SINDy modelling.")
@@ -91,8 +93,7 @@ def build_library(kind: str, degree: int = 3, n_freq: int = 1,
         return FourierLibrary(n_frequencies=n_freq)
     if kind == "combined":
         return GeneralizedLibrary(
-            libraries=[PolynomialLibrary(degree=degree),
-                       FourierLibrary(n_frequencies=n_freq)],
+            libraries=[PolynomialLibrary(degree=degree), FourierLibrary(n_frequencies=n_freq)],
             tensor_array=[[0, 1]],
         )
     if kind == "custom":
@@ -108,8 +109,7 @@ def build_library(kind: str, degree: int = 3, n_freq: int = 1,
     raise ValueError(f"Unknown library kind: {kind!r}")
 
 
-def build_optimizer(name: str, threshold: float = 0.07,
-                    constraints: Optional[np.ndarray] = None):
+def build_optimizer(name: str, threshold: float = 0.07, constraints: Optional[np.ndarray] = None):
     """Construct an optimizer. `constraints` is an optional coefficient
     constraint matrix passed to ConstrainedSR3 (e.g. for divergence-free).
 
@@ -138,14 +138,12 @@ def build_optimizer(name: str, threshold: float = 0.07,
             try:
                 if constraints is None:
                     return ConstrainedSR3(reg_weight_lam=threshold)
-                return ConstrainedSR3(reg_weight_lam=threshold,
-                                      constraint_lhs=constraints)
+                return ConstrainedSR3(reg_weight_lam=threshold, constraint_lhs=constraints)
             except TypeError:
                 # Fallback for older API
                 if constraints is None:
                     return ConstrainedSR3(threshold=threshold)
-                return ConstrainedSR3(threshold=threshold,
-                                      constraint_lhs=constraints)
+                return ConstrainedSR3(threshold=threshold, constraint_lhs=constraints)
         # fallback: SR3 accepts constraint_lhs/constraint_rhs on some builds
         try:
             if constraints is None:
@@ -180,9 +178,9 @@ def mmap_gradient(arr, axis: int = 0) -> np.ndarray:
     return g
 
 
-def build_sindy_dataset(u_mmap, v_mmap, dt: float,
-                        include_control: bool = False,
-                        control_mmap=None) -> tuple[np.ndarray, np.ndarray, list[str]]:
+def build_sindy_dataset(
+    u_mmap, v_mmap, dt: float, include_control: bool = False, control_mmap=None
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Build (X, X_dot) feature matrices from u/v velocity memmaps.
 
     Features: [u, v, u_x, u_y, v_x, v_y, u_xy, v_xy] (+ control cols if any).
@@ -213,8 +211,8 @@ def build_sindy_dataset(u_mmap, v_mmap, dt: float,
         Xf = np.stack([c[f] for c in cols], axis=-1)
         Xdf = np.stack([u_t[f], v_t[f]], axis=-1)
         nrow = h * w
-        X[idx:idx + nrow] = Xf.reshape(-1, n_cols)
-        Xdot[idx:idx + nrow] = Xdf.reshape(-1, 2)
+        X[idx : idx + nrow] = Xf.reshape(-1, n_cols)
+        Xdot[idx : idx + nrow] = Xdf.reshape(-1, 2)
         idx += nrow
     return X, Xdot, names
 
@@ -225,31 +223,35 @@ def build_sindy_dataset(u_mmap, v_mmap, dt: float,
 @dataclass
 class SINDyConfig:
     # SINDy method variant
-    method: str = "classical"          # classical|sindy_pi|pde_find|sindyc|ensemble|weak
-    library: str = "polynomial"          # polynomial|fourier|combined|custom|trig
+    method: str = "classical"  # classical|sindy_pi|pde_find|sindyc|ensemble|weak
+    library: str = "polynomial"  # polynomial|fourier|combined|custom|trig
     degree: int = 3
     n_freq: int = 1
-    optimizer: str = "stlsq"             # stlsq|sr3|frols|constrained_sr3|ensemble_opt|ssr
+    optimizer: str = "stlsq"  # stlsq|sr3|frols|constrained_sr3|ensemble_opt|ssr
     threshold: float = 0.07
-    divergence_free: bool = False        # enforce div-free constraint (incompressible)
+    divergence_free: bool = False  # enforce div-free constraint (incompressible)
     include_control: bool = False
     batch_size: int = 100_000
     # Ensemble-SINDy parameters
-    ensemble_n_models: int = 20          # number of bagged models
-    ensemble_agg: str = "model"          # model|median
+    ensemble_n_models: int = 20  # number of bagged models
+    ensemble_agg: str = "model"  # model|median
     # Weak-SINDy parameters
-    weak_spatial_freq: int = 1           # max spatial frequency of test functions
-    weak_temporal_freq: int = 1          # max temporal frequency of test functions
+    weak_spatial_freq: int = 1  # max spatial frequency of test functions
+    weak_temporal_freq: int = 1  # max temporal frequency of test functions
     # PDE-FIND parameters
-    pde_spatial_order: int = 2           # spatial derivative order
-    pde_temporal_order: int = 1          # temporal derivative order
+    pde_spatial_order: int = 2  # spatial derivative order
+    pde_temporal_order: int = 1  # temporal derivative order
 
 
-def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
-              cfg: SINDyConfig,
-              feature_names: Optional[list[str]] = None,
-              random_state: int = 0,
-              progress_cb=None) -> dict:
+def fit_sindy(
+    X: np.ndarray,
+    Xdot: np.ndarray,
+    dt: float,
+    cfg: SINDyConfig,
+    feature_names: Optional[list[str]] = None,
+    random_state: int = 0,
+    progress_cb=None,
+) -> dict:
     """Fit a SINDy model. Returns dict with model + metadata.
 
     When the dataset exceeds ``cfg.batch_size`` rows, a uniformly random
@@ -268,8 +270,7 @@ def fit_sindy(X: np.ndarray, Xdot: np.ndarray, dt: float,
         rng = np.random.default_rng(random_state)
         idx = np.sort(rng.choice(total, bs, replace=False))
         X_fit, Xdot_fit = X[idx], Xdot[idx]
-        log.info("fit_sindy: subsampling %d of %d rows (random, seed=%d)",
-                 bs, total, random_state)
+        log.info("fit_sindy: subsampling %d of %d rows (random, seed=%d)", bs, total, random_state)
     else:
         X_fit, Xdot_fit = X, Xdot
     if progress_cb:
@@ -376,7 +377,7 @@ def project_divergence_free(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, n
     h, w = u.shape
     ky = np.fft.fftfreq(h)[:, None]
     kx = np.fft.fftfreq(w)[None, :]
-    k2 = kx ** 2 + ky ** 2
+    k2 = kx**2 + ky**2
     k2[0, 0] = 1.0  # avoid division by zero; mean flow is untouched below
     u_ft = np.fft.fft2(u)
     v_ft = np.fft.fft2(v)
@@ -394,12 +395,15 @@ def project_divergence_free(u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, n
     if w % 2 == 0:
         u_df[:, w // 2] = 0
         v_df[:, w // 2] = 0
-    return (np.real(np.fft.ifft2(u_df)).astype(u.dtype),
-            np.real(np.fft.ifft2(v_df)).astype(v.dtype))
+    return (
+        np.real(np.fft.ifft2(u_df)).astype(u.dtype),
+        np.real(np.fft.ifft2(v_df)).astype(v.dtype),
+    )
 
 
-def predict_sindy(model, X: np.ndarray, batch_size: int = 100_000,
-                  flip: bool = True, progress_cb=None) -> np.ndarray:
+def predict_sindy(
+    model, X: np.ndarray, batch_size: int = 100_000, flip: bool = True, progress_cb=None
+) -> np.ndarray:
     """Batched SINDy prediction. `flip` matches the original TR-SINDY sign
     convention (predicted derivatives are negated for reconstruction)."""
     total = X.shape[0]
@@ -419,10 +423,15 @@ def predict_sindy(model, X: np.ndarray, batch_size: int = 100_000,
 # ---------------------------------------------------------------------
 #  Cross-validation & model comparison
 # ---------------------------------------------------------------------
-def kfold_cross_validate(X: np.ndarray, Xdot: np.ndarray, dt: float,
-                         cfg: SINDyConfig, k: int = 5,
-                         random_state: int = 0,
-                         progress_cb=None) -> dict:
+def kfold_cross_validate(
+    X: np.ndarray,
+    Xdot: np.ndarray,
+    dt: float,
+    cfg: SINDyConfig,
+    k: int = 5,
+    random_state: int = 0,
+    progress_cb=None,
+) -> dict:
     """k-fold CV over the rows of (X, Xdot). Returns per-fold RMSE/MSE and
     coefficient stability statistics.
 
@@ -455,8 +464,7 @@ def kfold_cross_validate(X: np.ndarray, Xdot: np.ndarray, dt: float,
         if progress_cb:
             progress_cb(fi + 1, k, "cv")
     if not rmses:
-        raise RuntimeError(
-            "All cross-validation folds failed.\n" + "\n".join(fold_errors))
+        raise RuntimeError("All cross-validation folds failed.\n" + "\n".join(fold_errors))
     # coefficient stability: std across folds (per output, per term)
     stability = None
     if len(coef_mats) >= 2:
@@ -466,17 +474,21 @@ def kfold_cross_validate(X: np.ndarray, Xdot: np.ndarray, dt: float,
             "coef_mean_abs": float(np.mean(np.abs(np.mean(stacked, axis=0)))),
         }
     return {
-        "k": k, "rmse_per_fold": rmses, "mse_per_fold": mses,
-        "rmse_mean": float(np.mean(rmses)), "rmse_std": float(np.std(rmses)),
-        "mse_mean": float(np.mean(mses)), "stability": stability,
+        "k": k,
+        "rmse_per_fold": rmses,
+        "mse_per_fold": mses,
+        "rmse_mean": float(np.mean(rmses)),
+        "rmse_std": float(np.std(rmses)),
+        "mse_mean": float(np.mean(mses)),
+        "stability": stability,
         "n_failed_folds": k - len(rmses),
         "fold_errors": fold_errors,
     }
 
 
-def compare_models(X: np.ndarray, Xdot: np.ndarray, dt: float,
-                   configs: list[SINDyConfig],
-                   progress_cb=None) -> list[dict]:
+def compare_models(
+    X: np.ndarray, Xdot: np.ndarray, dt: float, configs: list[SINDyConfig], progress_cb=None
+) -> list[dict]:
     """Fit several SINDy configs and report complexity + training RMSE.
 
     Each config is wrapped in a try/except so that a single failure
@@ -494,18 +506,30 @@ def compare_models(X: np.ndarray, Xdot: np.ndarray, dt: float,
                 n_terms = int(np.sum(np.abs(coef) > 1e-10))
             except Exception:
                 pass
-            results.append({
-                "config": cfg, "rmse": rmse, "n_terms": n_terms,
-                "library": cfg.library, "optimizer": cfg.optimizer,
-                "method": cfg.method, "error": None,
-            })
+            results.append(
+                {
+                    "config": cfg,
+                    "rmse": rmse,
+                    "n_terms": n_terms,
+                    "library": cfg.library,
+                    "optimizer": cfg.optimizer,
+                    "method": cfg.method,
+                    "error": None,
+                }
+            )
         except Exception as exc:
             log.warning("compare_models config %d failed: %s", ci, exc)
-            results.append({
-                "config": cfg, "rmse": float("nan"), "n_terms": 0,
-                "library": cfg.library, "optimizer": cfg.optimizer,
-                "method": cfg.method, "error": str(exc),
-            })
+            results.append(
+                {
+                    "config": cfg,
+                    "rmse": float("nan"),
+                    "n_terms": 0,
+                    "library": cfg.library,
+                    "optimizer": cfg.optimizer,
+                    "method": cfg.method,
+                    "error": str(exc),
+                }
+            )
         if progress_cb:
             progress_cb(ci + 1, len(configs), "compare")
     return results
@@ -514,8 +538,7 @@ def compare_models(X: np.ndarray, Xdot: np.ndarray, dt: float,
 # ---------------------------------------------------------------------
 #  Time-delay embedding
 # ---------------------------------------------------------------------
-def time_delay_embedding(series: np.ndarray, delay: int = 1,
-                         n_delays: int = 2) -> np.ndarray:
+def time_delay_embedding(series: np.ndarray, delay: int = 1, n_delays: int = 2) -> np.ndarray:
     """Build delay-coordinate embedding for a 1-D series.
 
     Returns array of shape (len - delay*n_delays, n_delays+1).
@@ -524,5 +547,5 @@ def time_delay_embedding(series: np.ndarray, delay: int = 1,
     out_len = n - delay * n_delays
     if out_len <= 0:
         raise ValueError("series too short for requested embedding")
-    cols = [series[i * delay:i * delay + out_len] for i in range(n_delays + 1)]
+    cols = [series[i * delay : i * delay + out_len] for i in range(n_delays + 1)]
     return np.stack(cols, axis=1)

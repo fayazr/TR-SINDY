@@ -52,8 +52,7 @@ def iqr_outliers(field: np.ndarray, k: float = 1.5) -> np.ndarray:
     return (field < lo) | (field > hi)
 
 
-def detect_outliers(field: np.ndarray, method: str = "modz",
-                    thresh: float = 3.5) -> np.ndarray:
+def detect_outliers(field: np.ndarray, method: str = "modz", thresh: float = 3.5) -> np.ndarray:
     if method == "zscore":
         return zscore_outliers(field, thresh)
     if method == "modz":
@@ -63,8 +62,7 @@ def detect_outliers(field: np.ndarray, method: str = "modz",
     raise ValueError(f"Unknown outlier method: {method!r}")
 
 
-def replace_outliers(field: np.ndarray, mask: np.ndarray,
-                     method: str = "linear") -> np.ndarray:
+def replace_outliers(field: np.ndarray, mask: np.ndarray, method: str = "linear") -> np.ndarray:
     """Replace masked values via 2-D interpolation."""
     out = field.copy().astype(np.float64)
     good = ~mask
@@ -74,7 +72,7 @@ def replace_outliers(field: np.ndarray, mask: np.ndarray,
         idx = _ndi.distance_transform_edt(mask, return_distances=False, return_indices=True)
         out[mask] = field[tuple(idx[:, mask])]
     elif method == "rbf":
-        ys, xs = np.mgrid[0:field.shape[0], 0:field.shape[1]]
+        ys, xs = np.mgrid[0 : field.shape[0], 0 : field.shape[1]]
         gy, gx = ys[good], xs[good]
         rbf = Rbf(gx, gy, field[good], function="thin_plate")
         out[mask] = rbf(xs[mask], ys[mask])
@@ -86,21 +84,26 @@ def replace_outliers(field: np.ndarray, mask: np.ndarray,
 # ---------------------------------------------------------------------
 #  Interpolation helpers
 # ---------------------------------------------------------------------
-def rbf_interpolate(points: np.ndarray, values: np.ndarray,
-                    gx: np.ndarray, gy: np.ndarray,
-                    function: str = "thin_plate") -> np.ndarray:
+def rbf_interpolate(
+    points: np.ndarray,
+    values: np.ndarray,
+    gx: np.ndarray,
+    gy: np.ndarray,
+    function: str = "thin_plate",
+) -> np.ndarray:
     """Radial-basis-function interpolation from scattered points to a grid."""
     rbf = Rbf(points[:, 0], points[:, 1], values, function=function)
     return rbf(gx, gy).astype(np.float32)
 
 
-def kriging_interpolate(points: np.ndarray, values: np.ndarray,
-                        gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+def kriging_interpolate(
+    points: np.ndarray, values: np.ndarray, gx: np.ndarray, gy: np.ndarray
+) -> np.ndarray:
     """Ordinary kriging via pykrige if available, else RBF fallback."""
     try:
         from pykrige.ok import OrdinaryKriging
-        ok = OrdinaryKriging(points[:, 0], points[:, 1], values,
-                             variogram_model="linear")
+
+        ok = OrdinaryKriging(points[:, 0], points[:, 1], values, variogram_model="linear")
         z, _ = ok.execute("grid", gx[0, :], gy[:, 0])
         return z.astype(np.float32)
     except Exception as e:
@@ -124,16 +127,21 @@ def estimate_noise(field: np.ndarray) -> dict:
     high-pass-filtered field (Laplacian)."""
     lap = _ndi.laplace(field.astype(np.float64))
     sigma = np.median(np.abs(lap)) / 0.6745
-    return {"noise_sigma": float(sigma),
-            "snr_db": float(10 * np.log10(np.var(field) / (sigma ** 2 + 1e-30)))}
+    return {
+        "noise_sigma": float(sigma),
+        "snr_db": float(10 * np.log10(np.var(field) / (sigma**2 + 1e-30))),
+    }
 
 
 # ---------------------------------------------------------------------
 #  Flow-field quality mask
 # ---------------------------------------------------------------------
-def flow_quality_mask(flow: np.ndarray, fb_error: np.ndarray,
-                      fb_thresh: float = 1.0,
-                      mag_thresh: Optional[float] = None) -> np.ndarray:
+def flow_quality_mask(
+    flow: np.ndarray,
+    fb_error: np.ndarray,
+    fb_thresh: float = 1.0,
+    mag_thresh: Optional[float] = None,
+) -> np.ndarray:
     """Boolean mask of *valid* flow pixels (low fb error, finite, optional
     magnitude floor)."""
     valid = np.isfinite(flow).all(axis=-1) & (fb_error < fb_thresh)

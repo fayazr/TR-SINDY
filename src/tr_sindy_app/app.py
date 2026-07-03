@@ -26,9 +26,12 @@ log = get_logger(__name__)
 
 def _apply_dark_palette(app):
     p = QPalette()
-    base = QColor(_T.BG_BASE); surf = QColor(_T.SURFACE)
-    surfhi = QColor(_T.SURFACE_HI); text = QColor(_T.TEXT)
-    muted = QColor(_T.TEXT_MUTED); accent = QColor(_T.ACCENT)
+    base = QColor(_T.BG_BASE)
+    surf = QColor(_T.SURFACE)
+    surfhi = QColor(_T.SURFACE_HI)
+    text = QColor(_T.TEXT)
+    muted = QColor(_T.TEXT_MUTED)
+    accent = QColor(_T.ACCENT)
     p.setColor(QPalette.ColorRole.Window, surf)
     p.setColor(QPalette.ColorRole.WindowText, text)
     p.setColor(QPalette.ColorRole.Base, base)
@@ -51,6 +54,7 @@ def _apply_dark_palette(app):
 
 def _build_splash():
     import math as _m
+
     W, H = 720, 400
     pm = QPixmap(W, H)
     pm.fill(QColor(_T.BG_BASE))
@@ -69,30 +73,47 @@ def _build_splash():
     glow.setColorAt(0.0, QColor(34, 211, 238, 160))
     glow.setColorAt(0.4, QColor(129, 140, 248, 60))
     glow.setColorAt(1.0, QColor(129, 140, 248, 0))
-    pr.setPen(Qt.PenStyle.NoPen); pr.setBrush(QBrush(glow))
+    pr.setPen(Qt.PenStyle.NoPen)
+    pr.setBrush(QBrush(glow))
     pr.drawEllipse(int(cx - r * 2.3), int(cy - r * 2.3), int(r * 4.6), int(r * 4.6))
     # Outer hexagon
-    pts = [QtCore.QPointF(cx + r * _m.cos(_m.pi / 6 + i * _m.pi / 3),
-                          cy + r * _m.sin(_m.pi / 6 + i * _m.pi / 3)) for i in range(6)]
-    pr.setPen(QPen(QColor(_T.ACCENT), 2.8)); pr.setBrush(Qt.BrushStyle.NoBrush)
+    pts = [
+        QtCore.QPointF(
+            cx + r * _m.cos(_m.pi / 6 + i * _m.pi / 3), cy + r * _m.sin(_m.pi / 6 + i * _m.pi / 3)
+        )
+        for i in range(6)
+    ]
+    pr.setPen(QPen(QColor(_T.ACCENT), 2.8))
+    pr.setBrush(Qt.BrushStyle.NoBrush)
     pr.drawPolygon(QtGui.QPolygonF(pts))
     # Inner hexagon
     pr.setPen(QPen(QColor(_T.ACCENT_2), 1.6))
-    inner = QtGui.QPolygonF([QtCore.QPointF(
-        cx + (r * 0.5) * _m.cos(_m.pi / 6 + i * _m.pi / 3),
-        cy + (r * 0.5) * _m.sin(_m.pi / 6 + i * _m.pi / 3)) for i in range(6)])
+    inner = QtGui.QPolygonF(
+        [
+            QtCore.QPointF(
+                cx + (r * 0.5) * _m.cos(_m.pi / 6 + i * _m.pi / 3),
+                cy + (r * 0.5) * _m.sin(_m.pi / 6 + i * _m.pi / 3),
+            )
+            for i in range(6)
+        ]
+    )
     pr.drawPolygon(inner)
     # Title text
     tx = 285
     pr.setPen(QColor(_T.TEXT))
-    f1 = QFont(_T.UI_FONT, 28); f1.setWeight(QFont.Weight.ExtraBold)
-    pr.setFont(f1); pr.drawText(tx, cy - 14, "Turbulence Realm")
+    f1 = QFont(_T.UI_FONT, 28)
+    f1.setWeight(QFont.Weight.ExtraBold)
+    pr.setFont(f1)
+    pr.drawText(tx, cy - 14, "Turbulence Realm")
     pr.setPen(QColor(_T.ACCENT))
-    f2 = QFont(_T.UI_FONT, 22); f2.setWeight(QFont.Weight.Bold)
-    pr.setFont(f2); pr.drawText(tx, cy + 22, "· SINDy")
+    f2 = QFont(_T.UI_FONT, 22)
+    f2.setWeight(QFont.Weight.Bold)
+    pr.setFont(f2)
+    pr.drawText(tx, cy + 22, "· SINDy")
     pr.setPen(QColor(_T.TEXT_MUTED))
     pr.setFont(QFont(_T.MONO_FONT, 9))
     from . import __version__ as _v
+
     pr.drawText(tx + 2, cy + 56, f"OPTICAL FLOW · SPARSE DYNAMICS · v{_v}")
     # Bottom accent line
     pr.setPen(QPen(QColor(_T.ACCENT), 2))
@@ -104,9 +125,10 @@ def _build_splash():
 def main():
     from .gui import FluidGui
     from .theme import apply_matplotlib_theme
+
     app = QtWidgets.QApplication(sys.argv)
     try:
-        app.setStyle('Fusion')
+        app.setStyle("Fusion")
     except Exception as e:
         log.warning("Could not set Fusion style: %s", e)
     _apply_dark_palette(app)
@@ -114,9 +136,11 @@ def main():
 
     splash = QtWidgets.QSplashScreen(_build_splash())
     splash.setFont(QFont(_T.MONO_FONT, 9))
-    splash.showMessage("  Loading…",
-                       Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-                       QColor(_T.TEXT_MUTED))
+    splash.showMessage(
+        "  Loading…",
+        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+        QColor(_T.TEXT_MUTED),
+    )
     splash.show()
     QtWidgets.QApplication.processEvents()
 

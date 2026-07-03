@@ -46,7 +46,7 @@ class TestDivergence:
         y, x = np.mgrid[:h, :w]
         cx, cy = w / 2, h / 2
         u = -(y - cy)
-        v = (x - cx)
+        v = x - cx
         div = analysis.divergence(u, v)
         assert np.allclose(div[5:-5, 5:-5], 0.0, atol=1e-10)
 
@@ -68,8 +68,7 @@ class TestDivergence:
 class TestStrainRate:
     def test_keys_present(self):
         s = analysis.strain_rate(np.zeros((10, 10)), np.zeros((10, 10)))
-        for key in ("Sxx", "Syy", "Sxy", "shear", "magnitude",
-                    "du_dx", "du_dy", "dv_dx", "dv_dy"):
+        for key in ("Sxx", "Syy", "Sxy", "shear", "magnitude", "du_dx", "du_dy", "dv_dx", "dv_dy"):
             assert key in s
 
     def test_zero_field_zero_strain(self):
@@ -102,11 +101,22 @@ class TestErrorMetrics:
         assert m["max_error"] == pytest.approx(5.0)
 
     def test_all_keys_present(self):
-        m = analysis.error_metrics(np.zeros((5, 5)), np.zeros((5, 5)),
-                                   np.zeros((5, 5)), np.zeros((5, 5)))
-        for key in ("mse", "rmse", "mae", "max_error", "mean_error",
-                    "median_error", "p95_error", "correlation_u",
-                    "correlation_v", "correlation_mag", "nrmse"):
+        m = analysis.error_metrics(
+            np.zeros((5, 5)), np.zeros((5, 5)), np.zeros((5, 5)), np.zeros((5, 5))
+        )
+        for key in (
+            "mse",
+            "rmse",
+            "mae",
+            "max_error",
+            "mean_error",
+            "median_error",
+            "p95_error",
+            "correlation_u",
+            "correlation_v",
+            "correlation_mag",
+            "nrmse",
+        ):
             assert key in m
 
 

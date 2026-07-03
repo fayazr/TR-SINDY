@@ -9,8 +9,14 @@ class TestCollectProvenance:
     def test_returns_dict_with_required_keys(self):
         p = collect_provenance()
         assert isinstance(p, dict)
-        for key in ("app_version", "python_version", "platform",
-                    "git_commit", "packages", "timestamp"):
+        for key in (
+            "app_version",
+            "python_version",
+            "platform",
+            "git_commit",
+            "packages",
+            "timestamp",
+        ):
             assert key in p
 
     def test_records_seed(self):

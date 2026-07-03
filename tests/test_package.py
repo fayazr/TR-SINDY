@@ -20,8 +20,7 @@ class TestBuildMetadata:
             "calibration_m": 0.1,
             "meters_per_pixel": 0.1 / 120,
         }
-        of_result = {"backend": "farneback", "frames": 100,
-                     "roi_h": 180, "roi_w": 90, "FPS": 30.0}
+        of_result = {"backend": "farneback", "frames": 100, "roi_h": 180, "roi_w": 90, "FPS": 30.0}
         sindy_result = {"library": "polynomial", "n_features": 10}
         meta = export.build_metadata(project_state, of_result, sindy_result)
         assert meta["app"] == "Turbulence Realm - SINDy"
@@ -54,8 +53,7 @@ class TestExportMetadata:
 
     def test_numpy_serialization(self, tmp_path):
         """numpy types should be serialized to native Python."""
-        meta = {"count": np.int64(42), "value": np.float64(3.14),
-                "array": np.array([1, 2, 3])}
+        meta = {"count": np.int64(42), "value": np.float64(3.14), "array": np.array([1, 2, 3])}
         path = str(tmp_path / "np.json")
         export.export_metadata(path, meta)
         with open(path) as f:
@@ -82,6 +80,7 @@ class TestExportCSV:
 class TestPackageMetadata:
     def test_version_string(self):
         from tr_sindy_app import __version__
+
         assert isinstance(__version__, str)
         # Should look like a semver
         parts = __version__.split(".")
