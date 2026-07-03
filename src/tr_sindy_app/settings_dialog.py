@@ -8,6 +8,7 @@ persist across sessions.
 from __future__ import annotations
 
 import os
+
 from PyQt6 import QtCore, QtWidgets
 
 DEFAULTS = {
