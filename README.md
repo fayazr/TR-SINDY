@@ -48,7 +48,7 @@ The app features a gold/cream Turbulence Realm brand identity matching the
 - [Building from Source](#building-from-source)
   - [Desktop Executable](#building-a-desktop-executable)
   - [Windows Installer](#building-a-windows-installer-inno-setup)
-  - [Linux Installer](#building-a-linux-installer-makeself)
+  - [Linux Installer](#building-a-linux-installer-self-extracting-run)
   - [.deb Package](#building-a-deb-package-debianubuntu)
 - [Project Structure](#project-structure)
 - [Testing & Development](#testing--development)
@@ -239,7 +239,7 @@ chmod +x TurbulenceRealmSINDy-2.2.0-Linux-Installer.run
 To uninstall:
 
 ```bash
-/opt/TurbulenceRealmSINDy/install.sh --uninstall
+sudo /opt/TurbulenceRealmSINDy/uninstall.sh
 ```
 
 #### Option B: .deb package (Debian/Ubuntu)
@@ -806,7 +806,7 @@ The installer will be in `installer/TurbulenceRealmSINDy-2.2.0-Setup.exe`.
 The installer configuration is in `TurbulenceRealmSINDy.iss` and the
 disclaimer text is in `DISCLAIMER.txt`.
 
-### Building a Linux Installer (Makeself)
+### Building a Linux Installer (self-extracting .run)
 
 To create a self-extracting interactive installer for Linux (with disclaimer,
 install location selection, desktop/menu shortcuts, and uninstaller):
@@ -814,7 +814,6 @@ install location selection, desktop/menu shortcuts, and uninstaller):
 #### Prerequisites
 
 - Linux (or use the GitHub Actions CI workflow which does this automatically)
-- `makeself` installed (`sudo apt install makeself`)
 - A PyInstaller build already in `build/dist/TurbulenceRealmSINDy/`
 
 #### Build the installer
@@ -823,11 +822,14 @@ install location selection, desktop/menu shortcuts, and uninstaller):
 # First, build the executable with PyInstaller
 pyinstaller TurbulenceRealmSINDy.spec
 
-# Then, create the self-extracting installer
-./scripts/make_linux_installer.sh
+# Then, create the self-extracting installer (no makeself required)
+python scripts/build_linux_installer.py
 ```
 
 The installer will be in `installer/TurbulenceRealmSINDy-2.2.0-Linux-Installer.run`.
+
+> The legacy Makeself-based builder (`scripts/make_linux_installer.sh`) is
+> also available if `makeself` is installed (`sudo apt install makeself`).
 
 #### Installer features
 
@@ -835,11 +837,13 @@ The installer will be in `installer/TurbulenceRealmSINDy-2.2.0-Linux-Installer.r
 - **Install location**: User-selectable (defaults to `/opt/TurbulenceRealmSINDy`)
 - **Application menu entry**: Creates a `.desktop` file for the app menu
 - **Optional desktop shortcut**: User can opt in during install
-- **Uninstaller**: Run `/opt/TurbulenceRealmSINDy/install.sh --uninstall`
+- **Uninstaller**: Run `sudo /opt/TurbulenceRealmSINDy/uninstall.sh`
 - **Launch on finish**: Option to start the app after installation
 
-The install script is in `linux/install.sh` and the Makeself wrapper is in
-`scripts/make_linux_installer.sh`.
+The self-extraction header is in `installer/trsindy-installer.sh` and the
+build script is `scripts/build_linux_installer.py`. The legacy Makeself
+wrapper is in `scripts/make_linux_installer.sh` with its post-install
+script in `linux/install.sh`.
 
 ### Building a .deb Package (Debian/Ubuntu)
 

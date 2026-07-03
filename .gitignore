@@ -55,7 +55,10 @@ Thumbs.db
 *.log
 
 # Built installer artifacts (build scripts live in scripts/ and linux/)
-installer/
+# Keep the installer header scripts (source), ignore the built binaries.
+installer/*
+!installer/trsindy-installer.sh
+!installer/disclaimer.txt
 
 # Tool config
 .devin/
