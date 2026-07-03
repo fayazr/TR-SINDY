@@ -36,6 +36,7 @@ WORK_DIR = os.path.join(ROOT, "build", "pyinstaller_work")
 SPEC_FILE = os.path.join(ROOT, "TurbulenceRealmSINDy.spec")
 
 # Modules to exclude from the bundle (they bloat the build significantly)
+# NOTE: sympy is NOT excluded — torch and several scipy submodules depend on it.
 EXCLUDES_BASE = [
     "PyQt5", "PySide6", "PySide2",
     "tensorflow", "tensorflow_intel", "keras", "tensorboard",
@@ -43,7 +44,7 @@ EXCLUDES_BASE = [
     "grpc", "google", "google.api_core", "google.protobuf",
     "IPython", "ipykernel", "jupyter", "jupyter_client", "notebook",
     "nbconvert", "nbformat", "qtconsole", "jedi", "numba", "llvmlite",
-    "sympy", "numexpr", "tables", "bokeh", "plotly", "dask",
+    "numexpr", "tables", "bokeh", "plotly", "dask",
     "sphinx", "pytest", "wx", "tkinter", "test",
     "vtk",
     "skimage", "skimage.io", "skimage.color", "skimage.transform",
@@ -70,7 +71,19 @@ HIDDEN_IMPORTS = [
     "sklearn.linear_model",
     "sklearn.utils._typedefs",
     "scipy.ndimage",
+    "scipy.signal",
+    "scipy.stats",
+    "scipy.optimize",
     "matplotlib.backends.backend_qtagg",
+    "matplotlib.animation",
+    "sympy",
+    "sympy.core",
+    "sympy.printing",
+    "sympy.physics",
+    "pysindy",
+    "pysindy.feature_library",
+    "pysindy.optimizers",
+    "pysindy.differentiation",
     "tr_sindy_app._logging",
     "tr_sindy_app._provenance",
     "tr_sindy_app.settings_dialog",

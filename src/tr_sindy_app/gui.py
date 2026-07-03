@@ -43,8 +43,13 @@ def _find_logo():
         # PyInstaller one-folder: _MEIPASS is _internal/
         candidates.append(os.path.join(getattr(sys, '_MEIPASS', ''), 'logo.png'))
         candidates.append(os.path.join(os.path.dirname(sys.argv[0]), 'logo.png'))
+        # Also check .ico for Windows window icons
+        candidates.append(os.path.join(getattr(sys, '_MEIPASS', ''), 'logo.ico'))
+        candidates.append(os.path.join(os.path.dirname(sys.argv[0]), 'logo.ico'))
     candidates.append(os.path.join(os.path.dirname(__file__), "..", "..", "logo.png"))
+    candidates.append(os.path.join(os.path.dirname(__file__), "..", "..", "logo.ico"))
     candidates.append("logo.png")
+    candidates.append("logo.ico")
     for p in candidates:
         if os.path.exists(p):
             return p
@@ -245,8 +250,9 @@ class FluidGui(QtWidgets.QMainWindow):
         self.setWindowTitle("Turbulence Realm — SINDy")
         self.setMinimumSize(1440, 900)
         self.resize(1560, 940)
-        if os.path.exists("logo.png"):
-            self.setWindowIcon(QtGui.QIcon("logo.png"))
+        logo_path = _find_logo()
+        if logo_path:
+            self.setWindowIcon(QtGui.QIcon(logo_path))
 
         apply_matplotlib_theme()
         self._theme_name = "dark"
@@ -1885,8 +1891,21 @@ class FluidGui(QtWidgets.QMainWindow):
         u = np.asarray(np.memmap(self.of_result['u_mmap_path'], np.float32, mode='r', shape=(n, h, w)))
         v = np.asarray(np.memmap(self.of_result['v_mmap_path'], np.float32, mode='r', shape=(n, h, w)))
         mag = np.sqrt(u ** 2 + v ** 2)
-        fig, ax = plt.subplots(figsize=(7, 6))
-        im = ax.imshow(mag[0], cmap=self.cmap_combo.currentText(), animated=True,
+        # Use a standalone QDialog with an embedded FigureCanvas so the
+        # animation runs inside the Qt event loop (plt.show() blocks and
+        # FuncAnimation doesn't work with the non-interactive Qt backend).
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Animated Velocity Heatmap")
+        dlg.resize(720, 640)
+        layout = QtWidgets.QVBoxLayout(dlg)
+        import matplotlib.animation as anim
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+        from matplotlib.figure import Figure
+        fig = Figure(figsize=(7, 6))
+        canvas = FigureCanvas(fig)
+        layout.addWidget(canvas)
+        ax = fig.add_subplot(111)
+        im = ax.imshow(mag[0], cmap=self.cmap_combo.currentText(),
                        vmin=float(mag.min()), vmax=float(mag.max()))
         fig.colorbar(im, ax=ax, label="|V|")
         ax.set_title("Velocity magnitude evolution")
@@ -1894,15 +1913,24 @@ class FluidGui(QtWidgets.QMainWindow):
             im.set_array(mag[f])
             ax.set_title(f"Velocity magnitude · Frame {f+1}/{n}")
             return [im]
-        import matplotlib.animation as anim
-        a = anim.FuncAnimation(fig, update, frames=n, interval=80, blit=False)
-        # Keep a reference alive: FuncAnimation is driven by a timer that stops
-        # the moment the object is garbage-collected, which happens immediately
-        # when this method returns under the non-blocking Qt backend.
-        self._heatmap_anim = a
-        fig.canvas.mpl_connect(
-            "close_event", lambda _e: setattr(self, "_heatmap_anim", None))
-        plt.show()
+        a = anim.FuncAnimation(fig, update, frames=n, interval=80, blit=False,
+                               cache_frame_data=False)
+        # Keep references alive so GC doesn't kill the animation
+        dlg._anim = a
+        dlg._canvas = canvas
+        # Add a play/pause button
+        btn_bar = QtWidgets.QHBoxLayout()
+        play_btn = QtWidgets.QPushButton("Pause")
+        def toggle():
+            if a.event_source and a.event_source._timer.isActive():
+                a.pause(); play_btn.setText("Play")
+            else:
+                a.resume(); play_btn.setText("Pause")
+        play_btn.clicked.connect(toggle)
+        btn_bar.addWidget(play_btn)
+        btn_bar.addStretch(1)
+        layout.addLayout(btn_bar)
+        dlg.exec()
 
     def show_turbulence_stats(self):
         idx = self._pick_frame()
