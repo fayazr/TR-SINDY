@@ -17,7 +17,7 @@ set -e
 
 APP_NAME="Turbulence Realm SINDy"
 APP_NAME_SHORT="TurbulenceRealmSINDy"
-VERSION="2.2.0"
+VERSION="2.2.1"
 BUILD_DIR="build/dist/TurbulenceRealmSINDy"
 STAGING_DIR="build/linux-staging"
 OUTPUT_DIR="installer"
