@@ -55,6 +55,8 @@ Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "A
 [Files]
 ; Bundle the entire PyInstaller output folder
 Source: "build\dist\TurbulenceRealmSINDy\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
+; Ensure logo.ico is installed for shortcut icons
+Source: "logo.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 ; Per-user writable data directory for memmaps / session state.
@@ -65,11 +67,11 @@ Name: "{%USERPROFILE}\.tr_sindy\velocity_mmaps"; Flags: uninsneveruninstall
 [Icons]
 ; Start Menu shortcut — set StartIn to the user home so the app's
 ; per-user data directory is used, not Program Files.
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\logo.ico"; WorkingDir: "{%USERPROFILE}"
 ; Start Menu uninstall shortcut
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 ; Optional desktop shortcut
-Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; WorkingDir: "{%USERPROFILE}"
+Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\logo.ico"; Tasks: desktopicon; WorkingDir: "{%USERPROFILE}"
 
 [Run]
 ; Offer to launch the app after install

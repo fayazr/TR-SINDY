@@ -2765,9 +2765,23 @@ class FluidGui(QtWidgets.QMainWindow):
     _SESSION_FILE = os.path.join(os.path.expanduser("~"), ".tr_sindy", "session.json")
 
     def _save_session(self):
-        """Save current session state for restore on next launch."""
+        """Save current session state for restore on next launch.
+
+        Only saves when a video has actually been loaded and the
+        auto_save setting is enabled — avoids creating a stale
+        session.json on first launch / fresh install.
+        """
+        # Respect the auto_save setting from the settings dialog.
+        from .settings_dialog import load_settings
+        settings = load_settings()
+        if not settings.get("auto_save", True):
+            return
+        # Don't save if no video was loaded — nothing meaningful to restore.
+        if not self.result.get("video_file"):
+            return
         try:
             state = {
+                "version": 1,
                 "video_file": self.result.get("video_file"),
                 "roi_box": self.result.get("roi_box"),
                 "calibration_px": self.result.get("calibration_px"),
@@ -2783,13 +2797,26 @@ class FluidGui(QtWidgets.QMainWindow):
             log.debug("could not save session: %s", e)
 
     def _restore_session(self):
-        """Offer to restore the previous session on startup."""
+        """Offer to restore the previous session on startup.
+
+        Only prompts when auto_save is enabled, a valid session file
+        exists with a real video path, and the session version matches.
+        """
+        # Respect the auto_save setting — don't prompt if the user
+        # has disabled session restore.
+        from .settings_dialog import load_settings
+        settings = load_settings()
+        if not settings.get("auto_save", True):
+            return
         if not os.path.exists(self._SESSION_FILE):
             return
         try:
             with open(self._SESSION_FILE) as f:
                 state = json.load(f)
         except Exception:
+            return
+        # Ignore session files from an older/incompatible version.
+        if state.get("version") != 1:
             return
         if not state.get("video_file"):
             return

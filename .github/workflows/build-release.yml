@@ -26,10 +26,12 @@ jobs:
           pip install PyQt6 opencv-python numpy scipy matplotlib seaborn pydantic PyYAML
           pip install pandas pyarrow h5py openpyxl
           pip install pysindy scikit-learn
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime
           pip install pyinstaller
 
-      - name: Build executable (regenerates spec with relative paths)
-        run: python scripts/build.py --clean
+      - name: Build executable (with ML support)
+        run: python scripts/build.py --clean --with-ml
 
       - name: Smoke test (construction only)
         shell: pwsh
@@ -115,10 +117,12 @@ jobs:
           pip install PyQt6 opencv-python numpy scipy matplotlib seaborn pydantic PyYAML
           pip install pandas pyarrow h5py openpyxl
           pip install pysindy scikit-learn
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime
           pip install pyinstaller
 
-      - name: Build executable (regenerates spec with relative paths)
-        run: python scripts/build.py --clean
+      - name: Build executable (with ML support)
+        run: python scripts/build.py --clean --with-ml
 
       - name: Smoke test
         run: |
