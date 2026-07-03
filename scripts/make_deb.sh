@@ -16,7 +16,7 @@
 set -e
 
 APP_NAME_SHORT="TurbulenceRealmSINDy"
-VERSION="2.2.0"
+VERSION="2.2.1"
 BUILD_DIR="build/dist/TurbulenceRealmSINDy"
 DEB_ROOT="build/deb-root"
 OUTPUT_DIR="installer"

@@ -91,17 +91,22 @@ def clean():
 
 
 def collect_data_files():
-    """Collect data files to bundle (logo, config, ffmpeg)."""
+    """Collect data files to bundle (logo, config, ffmpeg).
+
+    Uses relative paths so the spec file works on any OS (Linux, Windows, CI).
+    PyInstaller resolves relative paths from the spec file's directory.
+    """
     datas = []
     for fname in ("logo.png", "logo.ico", "config.json"):
         fpath = os.path.join(ROOT, fname)
         if os.path.exists(fpath):
-            datas.append((fpath, "."))
+            # Use relative path for cross-platform compatibility
+            datas.append((fname, "."))
     # FFmpeg
     for fname in ("ffmpeg.exe", "ffmpeg"):
         fpath = os.path.join(ROOT, fname)
         if os.path.exists(fpath):
-            datas.append((fpath, "."))
+            datas.append((fname, "."))
             break
     return datas
 
