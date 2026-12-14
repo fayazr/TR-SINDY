@@ -124,12 +124,25 @@ def fill_nans(field: np.ndarray, method: str = "linear") -> np.ndarray:
 # ---------------------------------------------------------------------
 def estimate_noise(field: np.ndarray) -> dict:
     """Estimate noise level via the median absolute deviation of the
-    high-pass-filtered field (Laplacian)."""
-    lap = _ndi.laplace(field.astype(np.float64))
-    sigma = np.median(np.abs(lap)) / 0.6745
+    high-pass-filtered field (2-D 5-point discrete Laplacian).
+
+    For i.i.d. Gaussian noise with std ``sigma``, the 5-point Laplacian
+    ``[[0,1,0],[1,-4,1],[0,1,0]]`` has variance ``20 * sigma^2``, so
+    ``sigma = MAD(lap) / (0.6745 * sqrt(20))``.
+    """
+    arr = np.asarray(field, dtype=np.float64)
+    lap = _ndi.laplace(arr)
+    sigma = float(np.nanmedian(np.abs(lap)) / (0.6745 * np.sqrt(20.0)))
+    var = float(np.nanvar(arr))
+    if not np.isfinite(var) or var <= 1e-30:
+        snr_db = 0.0
+    elif sigma <= 1e-15:
+        snr_db = 100.0
+    else:
+        snr_db = float(10.0 * np.log10(var / (sigma**2)))
     return {
-        "noise_sigma": float(sigma),
-        "snr_db": float(10 * np.log10(np.var(field) / (sigma**2 + 1e-30))),
+        "noise_sigma": sigma,
+        "snr_db": snr_db,
     }
 
 

@@ -21,7 +21,7 @@ Included:
 from __future__ import annotations
 
 import os
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 
@@ -30,11 +30,28 @@ from ._logging import get_logger
 log = get_logger(__name__)
 
 
+_TORCH_THREADS_CONFIGURED = False
+
+
 def _require_torch():
+    global _TORCH_THREADS_CONFIGURED
     try:
         import torch
         import torch.nn as nn
 
+        if not _TORCH_THREADS_CONFIGURED:
+            _TORCH_THREADS_CONFIGURED = True
+            # On many-core CPUs (16–32+ threads), PyTorch's default OpenMP
+            # thread pool causes severe spinlock contention on small-batch
+            # scientific MLPs/CNNs (up to 75x slowdown). Cap to <= 4 threads
+            # unless the user explicitly configured OMP/TORCH_NUM_THREADS.
+            if not os.environ.get("OMP_NUM_THREADS") and not os.environ.get("TORCH_NUM_THREADS"):
+                try:
+                    cur = torch.get_num_threads()
+                    if cur > 4:
+                        torch.set_num_threads(4)
+                except Exception:
+                    pass
         return torch, nn
     except Exception as exc:
         raise RuntimeError(
@@ -109,16 +126,11 @@ def navier_stokes_residual(u, v, p, x, y, t, nu=1e-3, rho=1.0):
     u, v, p must be torch tensors requiring grad. Returns dict of residuals:
         momentum_x, momentum_y, continuity.
     """
-    torch, nn = _require_torch()
+    torch, _nn = _require_torch()
     ones = torch.ones_like(u)
-    u_x = torch.autograd.grad(u, x, grad_outputs=ones, create_graph=True)[0]
-    u_y = torch.autograd.grad(u, y, grad_outputs=ones, create_graph=True)[0]
-    u_t = torch.autograd.grad(u, t, grad_outputs=ones, create_graph=True)[0]
-    v_x = torch.autograd.grad(v, x, grad_outputs=ones, create_graph=True)[0]
-    v_y = torch.autograd.grad(v, y, grad_outputs=ones, create_graph=True)[0]
-    v_t = torch.autograd.grad(v, t, grad_outputs=ones, create_graph=True)[0]
-    p_x = torch.autograd.grad(p, x, grad_outputs=ones, create_graph=True)[0]
-    p_y = torch.autograd.grad(p, y, grad_outputs=ones, create_graph=True)[0]
+    u_x, u_y, u_t = torch.autograd.grad(u, (x, y, t), grad_outputs=ones, create_graph=True)
+    v_x, v_y, v_t = torch.autograd.grad(v, (x, y, t), grad_outputs=ones, create_graph=True)
+    p_x, p_y = torch.autograd.grad(p, (x, y), grad_outputs=ones, create_graph=True)
     u_xx = torch.autograd.grad(u_x, x, grad_outputs=ones, create_graph=True)[0]
     u_yy = torch.autograd.grad(u_y, y, grad_outputs=ones, create_graph=True)[0]
     v_xx = torch.autograd.grad(v_x, x, grad_outputs=ones, create_graph=True)[0]
@@ -384,14 +396,26 @@ class AutoencoderSINDy:
             else:
                 z = np.zeros(self.latent_dim, np.float32)
             traj = []
+            z = z.astype(np.float64)
+
+            def _rhs(zv: np.ndarray) -> np.ndarray:
+                th = self._theta_np(zv[None].astype(np.float64))
+                return np.asarray((th @ self.sindy_coef)[0], dtype=np.float64)
+
             for _ in range(n_steps):
+                z_clamped = np.clip(np.nan_to_num(z, nan=0.0, posinf=50.0, neginf=-50.0), -50.0, 50.0)
                 xr = (
-                    self.dec(t.tensor(z[None], dtype=t.float32, device=self.device))
+                    self.dec(t.tensor(z_clamped[None], dtype=t.float32, device=self.device))
                     .cpu()
                     .numpy()[0]
                 )
                 traj.append(xr * self._x_std + self._x_mean)
-                z = z + self.dt * (self._theta_np(z[None].astype(np.float32)) @ self.sindy_coef)[0]
+                # 4th-order Runge-Kutta step with safe latent clamping
+                k1 = _rhs(z_clamped)
+                k2 = _rhs(np.clip(z_clamped + 0.5 * self.dt * k1, -50.0, 50.0))
+                k3 = _rhs(np.clip(z_clamped + 0.5 * self.dt * k2, -50.0, 50.0))
+                k4 = _rhs(np.clip(z_clamped + self.dt * k3, -50.0, 50.0))
+                z = np.clip(z_clamped + (self.dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4), -50.0, 50.0)
         return np.stack(traj)
 
 
@@ -1236,6 +1260,12 @@ def export_model(model, path: str, formats=("pt",), metadata: Optional[dict] = N
         for nm, val in vars(model).items():
             if isinstance(val, np.ndarray):
                 ckpt.setdefault("arrays", {})[nm] = val
+        # Preserve private scalar hyperparams needed by lazy builders & normalizers
+        for pkey in ("_hidden", "_dim", "_in_ch", "_out_ch", "_dt", "_x_mean", "_x_std"):
+            if hasattr(model, pkey):
+                pval = getattr(model, pkey)
+                if isinstance(pval, (bool, int, float, str)):
+                    ckpt["config"].setdefault(pkey.lstrip("_"), pval)
         if metadata:
             ckpt["metadata"] = metadata
         torch.save(ckpt, path)
@@ -1307,3 +1337,177 @@ def export_model(model, path: str, formats=("pt",), metadata: Optional[dict] = N
         report["onnx"] = onnx_rep
 
     return report
+
+
+_CLASS_TO_KEY = {
+    "PINNFlowNet": "pinn",
+    "AutoencoderSINDy": "ae_sindy",
+    "FNO2D": "fno",
+    "DeepONet": "deeponet",
+    "ConvLSTMSeq": "convlstm",
+    "FlowVAE": "vae",
+    "FlowGAN": "gan",
+}
+
+
+def load_exported_model(path: str, device: Optional[str] = None) -> tuple[Any, dict]:
+    """Reload a trained ML wrapper model from a ``.pt`` checkpoint created by
+    :func:`export_model`.
+
+    Returns ``(model, info)`` where ``info`` contains ``model_class``,
+    ``model_key``, ``config``, ``metadata``, and ``grid_shape``.
+    """
+    if not path or not os.path.exists(path):
+        raise FileNotFoundError(f"Model checkpoint not found: {path!r}")
+    torch, _ = _require_torch()
+    dev = device or ("cuda" if gpu_available() else "cpu")
+    ckpt = torch.load(path, map_location=dev, weights_only=False)
+    if not isinstance(ckpt, dict) or "model_class" not in ckpt:
+        raise ValueError("Invalid TR-SINDy checkpoint file (missing 'model_class').")
+
+    cls_name = str(ckpt["model_class"])
+    cfg = dict(ckpt.get("config") or {})
+    sds = dict(ckpt.get("state_dicts") or {})
+    arrays = dict(ckpt.get("arrays") or {})
+    meta = dict(ckpt.get("metadata") or {})
+
+    # Fallback for pickled non-torch wrappers
+    if "object" in ckpt and not sds:
+        obj = ckpt["object"]
+        return obj, {
+            "model_class": cls_name,
+            "model_key": meta.get("model_key", _CLASS_TO_KEY.get(cls_name, cls_name.lower())),
+            "config": cfg,
+            "metadata": meta,
+            "grid_shape": meta.get("grid_shape"),
+            "path": path,
+            "filename": os.path.basename(path),
+        }
+
+    grid_shape = meta.get("grid_shape")
+    if cls_name == "PINNFlowNet":
+        net_sd = sds.get("net", {})
+        hid = int(cfg.get("hidden", 0))
+        if hid <= 0 and "0.weight" in net_sd:
+            hid = int(net_sd["0.weight"].shape[0])
+        n_lay = int(cfg.get("layers", 0))
+        if n_lay <= 0 and net_sd:
+            n_weights = sum(1 for k in net_sd if k.endswith(".weight"))
+            n_lay = max(1, n_weights - 1)
+        model = PINNFlowNet(
+            hidden=hid or 32,
+            layers=n_lay or 3,
+            nu=float(cfg.get("nu", 0.001)),
+            lr=float(cfg.get("lr", 0.001)),
+            device=dev,
+        )
+    elif cls_name == "AutoencoderSINDy":
+        enc_sd = sds.get("enc", {})
+        hid = int(cfg.get("hidden", 0))
+        if hid <= 0 and "0.weight" in enc_sd:
+            hid = int(enc_sd["0.weight"].shape[0])
+        model = AutoencoderSINDy(
+            latent_dim=int(cfg.get("latent_dim", 4)),
+            hidden=hid or 64,
+            lr=float(cfg.get("lr", 0.001)),
+            epochs=int(cfg.get("epochs", 40)),
+            threshold=float(cfg.get("threshold", 0.05)),
+            poly_order=int(cfg.get("poly_order", 2)),
+            device=dev,
+        )
+        if grid_shape and len(grid_shape) == 2:
+            model._build(int(grid_shape[0]), int(grid_shape[1]))
+        elif "0.weight" in enc_sd:
+            dim = int(enc_sd["0.weight"].shape[1])
+            model._build(1, max(1, dim // 2))
+    elif cls_name == "FNO2D":
+        model = FNO2D(
+            modes=int(cfg.get("modes", 6)),
+            width=int(cfg.get("width", 16)),
+            n_layers=int(cfg.get("n_layers", 2)),
+            lr=float(cfg.get("lr", 0.002)),
+            device=dev,
+        )
+        model._build(int(cfg.get("in_ch", 2)), int(cfg.get("out_ch", 2)))
+    elif cls_name == "DeepONet":
+        br_sd = sds.get("branch", {})
+        tr_sd = sds.get("trunk", {})
+        n_sens = int(cfg.get("n_sensors", 0)) or (int(br_sd["0.weight"].shape[1]) if "0.weight" in br_sd else 32)
+        hid = int(cfg.get("hidden", 0)) or (int(br_sd["0.weight"].shape[0]) if "0.weight" in br_sd else 32)
+        tr_in = int(cfg.get("trunk_in", 0)) or (int(tr_sd["0.weight"].shape[1]) if "0.weight" in tr_sd else 2)
+        out_d = int(cfg.get("out_dim", 2))
+        if "out_dim" not in cfg and "4.weight" in br_sd and hid > 0:
+            out_d = max(1, int(br_sd["4.weight"].shape[0]) // hid)
+        model = DeepONet(
+            n_sensors=n_sens,
+            trunk_in=tr_in,
+            hidden=hid,
+            out_dim=out_d,
+            lr=float(cfg.get("lr", 0.001)),
+            device=dev,
+        )
+    elif cls_name == "ConvLSTMSeq":
+        model = ConvLSTMSeq(
+            in_ch=int(cfg.get("in_ch", 2)),
+            hidden=int(cfg.get("hidden", 12)),
+            kernel=int(cfg.get("kernel", 3)),
+            lr=float(cfg.get("lr", 0.002)),
+            epochs=int(cfg.get("epochs", 15)),
+            device=dev,
+        )
+        gh, gw = (int(grid_shape[0]), int(grid_shape[1])) if (grid_shape and len(grid_shape) == 2) else (4, 4)
+        model._build(gh, gw)
+    elif cls_name == "FlowVAE":
+        model = FlowVAE(
+            latent_dim=int(cfg.get("latent_dim", 8)),
+            hidden=int(cfg.get("hidden", 64)),
+            beta=float(cfg.get("beta", 1.0)),
+            lr=float(cfg.get("lr", 0.001)),
+            epochs=int(cfg.get("epochs", 40)),
+            device=dev,
+        )
+        dim = int(cfg.get("dim", 0))
+        if dim <= 0 and "enc" in sds and "0.weight" in sds["enc"]:
+            dim = int(sds["enc"]["0.weight"].shape[1])
+        model._build(max(2, dim))
+    elif cls_name == "FlowGAN":
+        hid = int(cfg.get("hidden", 0))
+        if hid <= 0 and "G" in sds and "0.weight" in sds["G"]:
+            hid = int(sds["G"]["0.weight"].shape[0])
+        model = FlowGAN(
+            noise_dim=int(cfg.get("noise_dim", 16)),
+            hidden=max(4, hid or 64),
+            lr=float(cfg.get("lr", 0.0005)),
+            device=dev,
+        )
+        dim = int(cfg.get("data_dim", 0))
+        if dim <= 0 and "D" in sds and "0.weight" in sds["D"]:
+            dim = int(sds["D"]["0.weight"].shape[1])
+        model._build(max(2, dim))
+    else:
+        raise ValueError(f"Unsupported exported model class: {cls_name!r}")
+
+    for sub_name, sd in sds.items():
+        mod = getattr(model, sub_name, None)
+        if mod is not None:
+            mod.load_state_dict(sd)
+            mod.eval()
+    for arr_name, arr_val in arrays.items():
+        setattr(model, arr_name, arr_val)
+    for k_pub, k_priv in (("dt", "_dt"), ("x_mean", "_x_mean"), ("x_std", "_x_std")):
+        if k_pub in cfg and hasattr(model, k_priv) and getattr(model, k_priv) is None:
+            setattr(model, k_priv, float(cfg[k_pub]))
+    if "dt" in cfg and hasattr(model, "_dt"):
+        model._dt = float(cfg["dt"])
+
+    mkey = str(meta.get("model_key", _CLASS_TO_KEY.get(cls_name, cls_name.lower())))
+    return model, {
+        "model_class": cls_name,
+        "model_key": mkey,
+        "config": cfg,
+        "metadata": meta,
+        "grid_shape": grid_shape,
+        "requires_flow": mkey not in ("pinn", "gan"),
+        "path": path,
+        "filename": os.path.basename(path),
+    }

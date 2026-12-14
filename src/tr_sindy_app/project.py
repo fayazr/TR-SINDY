@@ -252,3 +252,6 @@ def register_recent(path: str, n: int = 10) -> None:
             json.dump(recent, f, indent=2)
     except Exception as e:
         log.warning("could not save recent files: %s", e)
+
+
+save_recent = register_recent

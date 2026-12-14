@@ -19,19 +19,35 @@ log = get_logger(__name__)
 # ---------------------------------------------------------------------
 #  Kinematic fields
 # ---------------------------------------------------------------------
+def _safe_grad(field: np.ndarray, spacing: float, axis: int) -> np.ndarray:
+    """Wrapper around ``np.gradient`` that returns zeros for 1-element axes."""
+    if field.shape[axis] < 2:
+        return np.zeros_like(field, dtype=np.float64)
+    return np.gradient(field, spacing, axis=axis)
+
+
 def vorticity(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> np.ndarray:
-    """Out-of-plane vorticity omega_z = dv/dx - du/dy."""
-    dv_dx = np.gradient(v, dx, axis=1)
-    du_dy = np.gradient(u, dy, axis=0)
+    """Out-of-plane vorticity omega_z = dv/dx - du/dy (1/s when u,v in m/s, dx,dy in m).
+
+    Coordinate convention: image coordinates (``origin='upper'``, +x right, +y down,
+    +z into the screen forming a right-handed frame), consistent with OpenCV optical
+    flow where +u is rightward and +v is downward.
+    """
+    dv_dx = _safe_grad(v, dx, axis=1)
+    du_dy = _safe_grad(u, dy, axis=0)
     return dv_dx - du_dy
 
 
 def strain_rate(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> dict:
-    """Symmetric strain-rate tensor components + scalar invariants."""
-    du_dx = np.gradient(u, dx, axis=1)
-    du_dy = np.gradient(u, dy, axis=0)
-    dv_dx = np.gradient(v, dx, axis=1)
-    dv_dy = np.gradient(v, dy, axis=0)
+    """Symmetric strain-rate tensor components + scalar invariants (1/s).
+
+    ``magnitude`` is the standard shear/strain-rate magnitude
+    ``|S| = sqrt(2 * S_ij * S_ij) = sqrt(2*Sxx^2 + 2*Syy^2 + 4*Sxy^2)``.
+    """
+    du_dx = _safe_grad(u, dx, axis=1)
+    du_dy = _safe_grad(u, dy, axis=0)
+    dv_dx = _safe_grad(v, dx, axis=1)
+    dv_dy = _safe_grad(v, dy, axis=0)
     Sxx = du_dx
     Syy = dv_dy
     Sxy = 0.5 * (du_dy + dv_dx)
@@ -51,7 +67,8 @@ def strain_rate(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) 
 
 
 def divergence(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> np.ndarray:
-    return np.gradient(u, dx, axis=1) + np.gradient(v, dy, axis=0)
+    """2-D velocity divergence du/dx + dv/dy (1/s when u,v in m/s, dx,dy in m)."""
+    return _safe_grad(u, dx, axis=1) + _safe_grad(v, dy, axis=0)
 
 
 def velocity_magnitude(u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -61,24 +78,28 @@ def velocity_magnitude(u: np.ndarray, v: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------
 #  Spectral analysis
 # ---------------------------------------------------------------------
-def spatial_spectrum(field: np.ndarray) -> dict:
+def spatial_spectrum(field: np.ndarray, dx: float = 1.0, dy: float = 1.0) -> dict:
     """2-D FFT energy spectrum of a scalar field.
 
-    Returns the radial-averaged spectrum (k, E(k)) and the full 2-D power.
+    Returns the radial-averaged spectrum (k, E(k)) in cycles per unit length
+    and the full normalized 2-D power.
     """
-    F = np.fft.fft2(field)
-    power = np.abs(F) ** 2
     h, w = field.shape[:2]
-    ky = np.fft.fftfreq(h)
-    kx = np.fft.fftfreq(w)
+    F = np.fft.fft2(field)
+    power = (np.abs(F) ** 2) / float(max(h * w, 1) ** 2)
+    ky = np.fft.fftfreq(h, d=dy)
+    kx = np.fft.fftfreq(w, d=dx)
     KX, KY = np.meshgrid(kx, ky)
     K = np.sqrt(KX**2 + KY**2)
-    kmax = min(h, w) // 2
+    kmax = max(min(h, w) // 2, 1)
     k_bins = np.linspace(0, np.max(K), kmax + 1)
     k_centres = 0.5 * (k_bins[:-1] + k_bins[1:])
     E = np.zeros_like(k_centres)
     for i in range(len(k_centres)):
-        mask = (K >= k_bins[i]) & (K < k_bins[i + 1])
+        if i == len(k_centres) - 1:
+            mask = (K >= k_bins[i]) & (K <= k_bins[i + 1])
+        else:
+            mask = (K >= k_bins[i]) & (K < k_bins[i + 1])
         if np.any(mask):
             E[i] = power[mask].mean()
     return {"k": k_centres, "E": E, "power2d": power}
@@ -106,19 +127,20 @@ def pod_decompose(stack: np.ndarray, n_modes: int = 10) -> dict:
     C = flat @ flat.T / T
     eigvals, eigvecs = np.linalg.eigh(C)
     order = np.argsort(eigvals)[::-1]
-    eigvals = eigvals[order]
+    eigvals = np.maximum(eigvals[order], 0.0)
     eigvecs = eigvecs[:, order]
     n_modes = min(n_modes, T)
     # spatial modes
     modes = (flat.T @ eigvecs[:, :n_modes]).T.reshape(n_modes, *stack.shape[1:])
-    coeffs = eigvecs[:, :n_modes] * np.sqrt(eigvals[:n_modes])
     energies = eigvals[:n_modes]
-    energies = np.maximum(energies, 0)
-    cum = np.cumsum(energies) / (energies.sum() + 1e-30)
+    coeffs = eigvecs[:, :n_modes] * np.sqrt(energies)
+    energy_fraction = energies / (energies.sum() + 1e-30)
+    cum = np.cumsum(energy_fraction)
     return {
         "modes": modes,
         "coefficients": coeffs,
         "energies": energies,
+        "energy_fraction": energy_fraction,
         "cumulative": cum,
         "n_modes": n_modes,
     }
@@ -127,17 +149,31 @@ def pod_decompose(stack: np.ndarray, n_modes: int = 10) -> dict:
 # ---------------------------------------------------------------------
 #  Dynamic Mode Decomposition (DMD)
 # ---------------------------------------------------------------------
-def dmd_decompose(stack: np.ndarray, n_modes: int = 10, svd_thresh: float = 1e-6) -> dict:
+def dmd_decompose(
+    stack: np.ndarray, n_modes: int = 10, svd_thresh: float = 1e-6, dt: float = 1.0
+) -> dict:
     """Standard DMD on a (T, N) flattened stack (or (T,H,W) which we flatten).
 
-    Returns modes, eigenvalues (continuous-time), amplitudes and the
-    reconstructed approximation.
+    Returns modes, eigenvalues (discrete and continuous-time in 1/s when
+    ``dt`` is in seconds), and amplitudes.
     """
     T = stack.shape[0]
+    if T < 2:
+        raise ValueError("DMD requires at least 2 temporal snapshots.")
     X = stack.reshape(T, -1).astype(np.float64)
     X1 = X[:-1].T
     X2 = X[1:].T
     U, S, Vh = np.linalg.svd(X1, full_matrices=False)
+    if S.size == 0 or S[0] < 1e-30:
+        zeros_modes = np.zeros((X1.shape[0], 1), dtype=np.complex128)
+        zeros_eigs = np.zeros(1, dtype=np.complex128)
+        return {
+            "modes": zeros_modes,
+            "eigenvalues": zeros_eigs,
+            "ct_eigenvalues": zeros_eigs,
+            "amplitudes": zeros_eigs,
+            "n_modes": 1,
+        }
     keep = max(1, min(n_modes, int(np.sum(S > svd_thresh * S[0]))))
     U = U[:, :keep]
     S = S[:keep]
@@ -145,8 +181,8 @@ def dmd_decompose(stack: np.ndarray, n_modes: int = 10, svd_thresh: float = 1e-6
     A_tilde = U.conj().T @ X2 @ V / S
     eigvals, eigvecs = np.linalg.eig(A_tilde)
     modes = X2 @ V @ np.diag(1.0 / S) @ eigvecs
-    # continuous-time eigenvalues assuming unit dt
-    ct_eig = np.log(eigvals + 1e-30)
+    # continuous-time eigenvalues (1/s when dt is in seconds)
+    ct_eig = np.log(eigvals + 1e-30) / max(float(dt), 1e-30)
     amps = np.linalg.lstsq(modes, X1[:, 0], rcond=None)[0]
     return {
         "modes": modes,
@@ -253,17 +289,21 @@ def energy_spectrum(u: np.ndarray, v: np.ndarray, dx: float = 1.0, dy: float = 1
     h, w = u.shape[:2]
     u_hat = np.fft.fft2(u)
     v_hat = np.fft.fft2(v)
-    energy_2d = np.abs(u_hat) ** 2 + np.abs(v_hat) ** 2
+    # Parseval-normalized kinetic energy density per Fourier mode: (m/s)^2
+    energy_2d = 0.5 * (np.abs(u_hat) ** 2 + np.abs(v_hat) ** 2) / float(max(h * w, 1) ** 2)
     kx = np.fft.fftfreq(w, d=dx)
     ky = np.fft.fftfreq(h, d=dy)
     KX, KY = np.meshgrid(kx, ky)
     K = np.sqrt(KX**2 + KY**2)
-    kmax = min(h, w) // 2
+    kmax = max(min(h, w) // 2, 1)
     k_bins = np.linspace(0, np.max(K), kmax + 1)
     k_centres = 0.5 * (k_bins[:-1] + k_bins[1:])
     E = np.zeros_like(k_centres)
     for i in range(len(k_centres)):
-        mask = (K >= k_bins[i]) & (K < k_bins[i + 1])
+        if i == len(k_centres) - 1:
+            mask = (K >= k_bins[i]) & (K <= k_bins[i + 1])
+        else:
+            mask = (K >= k_bins[i]) & (K < k_bins[i + 1])
         if np.any(mask):
             E[i] = energy_2d[mask].mean()
     # Fit Kolmogorov exponent in log-log space (skip zero-energy bins)
@@ -298,12 +338,28 @@ def velocity_pdf(u: np.ndarray, v: np.ndarray, bins: int = 50) -> dict:
 # ---------------------------------------------------------------------
 #  Error metrics
 # ---------------------------------------------------------------------
+def _safe_corrcoef(a: np.ndarray, b: np.ndarray) -> float:
+    """Pearson correlation guarded against zero-variance or non-finite inputs."""
+    af = np.asarray(a, dtype=np.float64).ravel()
+    bf = np.asarray(b, dtype=np.float64).ravel()
+    valid = np.isfinite(af) & np.isfinite(bf)
+    af, bf = af[valid], bf[valid]
+    if af.size < 2:
+        return 0.0
+    sa = float(np.std(af))
+    sb = float(np.std(bf))
+    if sa < 1e-30 or sb < 1e-30:
+        return 1.0 if np.allclose(af, bf, atol=1e-12) else 0.0
+    c = float(np.corrcoef(af, bf)[0, 1])
+    return c if np.isfinite(c) else 0.0
+
+
 def error_metrics(actual_u, actual_v, pred_u, pred_v) -> dict:
     """Comprehensive error metrics between actual and predicted fields."""
-    au = np.asarray(actual_u)
-    av = np.asarray(actual_v)
-    pu = np.asarray(pred_u)
-    pv = np.asarray(pred_v)
+    au = np.asarray(actual_u, dtype=np.float64)
+    av = np.asarray(actual_v, dtype=np.float64)
+    pu = np.asarray(pred_u, dtype=np.float64)
+    pv = np.asarray(pred_v, dtype=np.float64)
     du = au - pu
     dv = av - pv
     err2 = du**2 + dv**2
@@ -318,9 +374,9 @@ def error_metrics(actual_u, actual_v, pred_u, pred_v) -> dict:
         "mean_error": float(np.mean(err)),
         "median_error": float(np.median(err)),
         "p95_error": float(np.percentile(err, 95)),
-        "correlation_u": float(np.corrcoef(au.ravel(), pu.ravel())[0, 1]),
-        "correlation_v": float(np.corrcoef(av.ravel(), pv.ravel())[0, 1]),
-        "correlation_mag": float(np.corrcoef(mag_a.ravel(), mag_p.ravel())[0, 1]),
+        "correlation_u": _safe_corrcoef(au, pu),
+        "correlation_v": _safe_corrcoef(av, pv),
+        "correlation_mag": _safe_corrcoef(mag_a, mag_p),
         "nrmse": float(np.sqrt(np.mean(err2)) / (np.max(mag_a) + 1e-30)),
     }
 

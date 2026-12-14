@@ -1,11 +1,11 @@
-# Turbulence Realm — SINDy
+# Drishti Vision
 
 <p align="center">
-  <img src="logo.png" width="80" height="80" alt="Turbulence Realm logo">
+  <img src="logo.png" width="80" height="80" alt="Drishti Vision logo">
 </p>
 
 <p align="center">
-  <strong>Video-based fluid-flow analysis with Sparse Identification of Nonlinear Dynamics</strong>
+  <strong>Video-based fluid-flow analysis with Sparse Identification of Nonlinear Dynamics (formerly Turbulence Realm SINDy)</strong>
 </p>
 
 <p align="center">
@@ -17,14 +17,80 @@
 
 ---
 
-A desktop application for **video-based fluid-flow analysis**. It
-extracts a dense velocity field from a video using optical flow, fits a
-**SINDy** (Sparse Identification of Nonlinear Dynamics) model, predicts the
-reconstructed field, and provides rich visualisation, advanced analysis,
-machine-learning models and flexible export.
+A cross-platform application for **video-based fluid-flow analysis** (Linux,
+Windows, and Android). It extracts a dense velocity field from a video using
+optical flow, fits a **SINDy** (Sparse Identification of Nonlinear Dynamics)
+model, predicts the reconstructed field, and provides rich visualisation,
+advanced analysis, machine-learning surrogates and flexible export.
 
-The app features a gold/cream Turbulence Realm brand identity matching the
-[product website](https://www.turbulencerealm.com).
+The UI is built in **Godot 4.7** using the **FieldForge daylight design system**
+(see [DESIGN.md](DESIGN.md)), communicating with the Python scientific core over
+a newline-delimited JSON-RPC bridge (`stdio` on desktop, `TCP` on Android).
+
+## What's New in v3.0.0 — Godot 4.7 Daylight UI
+
+- **Full Godot 4.7 UI rewrite** with the FieldForge daylight design language:
+  white floating cards on a `#EEF2F5` pale sky ground, near-black ink pills,
+  Urbanist tabular typography, and colour reserved strictly for physics
+  (Turbo/RdBu_r/inferno field plots and status indicators).
+- **Native Godot charts (`LineChart.gd`)** with hover ink value pills for frame
+  speed, per-frame RMSE/MAE, spatial/temporal energy spectra, POD cumulative
+  energy, and ML loss curves, paired with native 96-step `ColorLegend.gd`
+  colorbars.
+- **Dual-transport Python JSON-RPC bridge (`src/tr_sindy_app/bridge/`)**:
+  `stdio` via `OS.execute_with_pipe()` on Linux/Windows and `TCP`
+  (`127.0.0.1:18765`, `serve_tcp`) on Android.
+- **Trained Surrogate Inference tab (`InferencePage.gd`)**: load exported `.pt`
+  checkpoints (or attach the last in-session ML model), run video-backed or
+  standalone inference, play multi-frame / time-sweep rollouts, and export the
+  inferred velocity field as `.npz`, `.csv`, or `.png`.
+- **SINDy Free-Rollout mode**: optional long-horizon stability test integrating
+  purely from frame 1 (`V_pred[0] = V[0]`) with automatic overflow/divergence
+  clipping.
+- **Optional NVIDIA CUDA support**: pass `TR_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124`
+  to desktop build scripts or run `./scripts/enable_cuda_venv.sh` to switch the
+  local `.venv` to CUDA PyTorch.
+- **Adaptive desktop & phone layout** (automatic on Android / narrow viewports,
+  or via `TR_MOBILE=1`), plus Linux, Windows Desktop, and Android arm64 export
+  presets in `godot/export_presets.cfg` (with Android SAF `content://` URI
+  caching and `TR_KEYSTORE_*` release-signing overrides).
+- **Retired PyQt6 UI** (`gui.py`, `roi_dialog.py`, `settings_dialog.py`,
+  `theme.py`, `glass_background.py`). CLI (`tr-sindy-cli`) and programmatic
+  Python APIs remain unchanged.
+
+### Screenshots
+
+| Desktop — Setup & Pipeline | Desktop — Visualization |
+|---|---|
+| ![Setup](docs/screenshots/desktop_setup.png) | ![Visualization](docs/screenshots/desktop_visualize.png) |
+
+| Desktop — ML Models | Desktop — Export & Projects | Phone / Android Layout |
+|---|---|---|
+| ![ML Models](docs/screenshots/desktop_ml.png) | ![Export](docs/screenshots/desktop_export.png) | ![Phone](docs/screenshots/phone_setup.png) |
+
+### Running from Source
+
+```bash
+# 1. Create a Python 3.12 virtualenv and install core backend dependencies
+uv venv --python 3.12 .venv
+uv pip install -p .venv -r requirements.txt
+
+# 2. Launch the Godot 4.7 app (auto-discovers .venv and spawns the Python bridge)
+python run.py
+# or directly:
+godot --path godot
+```
+
+### Running the Python Backend Standalone
+
+```bash
+# stdio JSON-RPC (desktop default)
+PYTHONPATH=src .venv/bin/python -m tr_sindy_app.bridge
+
+# TCP JSON-RPC (Android / remote)
+PYTHONPATH=src .venv/bin/python -m tr_sindy_app.bridge --tcp 127.0.0.1:18765
+TR_BACKEND_TCP=127.0.0.1:18765 godot --path godot
+```
 
 ## Table of Contents
 

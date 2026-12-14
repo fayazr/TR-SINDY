@@ -197,6 +197,35 @@ class TestPOD:
         res = analysis.pod_decompose(stack, n_modes=10)
         assert res["cumulative"].sum() >= 0.99  # cumulative[-1] ~ 1.0
         assert res["cumulative"][-1] == pytest.approx(1.0, abs=1e-6)
+        assert res["energy_fraction"].sum() == pytest.approx(1.0, abs=1e-6)
+        assert np.all(np.isfinite(res["coefficients"]))
+
+    def test_zero_stack_dmd_and_error_metrics_no_warnings(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            m = analysis.error_metrics(
+                np.zeros((6, 6)), np.zeros((6, 6)), np.zeros((6, 6)), np.zeros((6, 6))
+            )
+            assert m["correlation_u"] == pytest.approx(1.0)
+            assert np.isfinite(m["correlation_mag"])
+            dmd_res = analysis.dmd_decompose(np.zeros((4, 6, 6)), n_modes=2, dt=0.1)
+            assert np.all(np.isfinite(dmd_res["modes"]))
+            assert np.all(np.isfinite(dmd_res["eigenvalues"]))
+            # Tiny 1-px shapes should not crash
+            assert analysis.vorticity(np.zeros((1, 5)), np.zeros((1, 5))).shape == (1, 5)
+            assert analysis.divergence(np.zeros((5, 1)), np.zeros((5, 1))).shape == (5, 1)
+        runtime_warns = [w for w in rec if issubclass(w.category, RuntimeWarning)]
+        assert len(runtime_warns) == 0
+
+    def test_energy_spectrum_physical_wavenumber(self):
+        dx = 0.01  # 1 cm/px -> Nyquist = 50 cycles/m
+        u = np.random.randn(32, 32)
+        v = np.random.randn(32, 32)
+        sp = analysis.energy_spectrum(u, v, dx=dx, dy=dx)
+        assert sp["k"][-1] > 40.0  # physical 1/m, not 0.5 1/px
+        assert np.all(np.isfinite(sp["E"]))
 
 
 # ---------------------------------------------------------------------

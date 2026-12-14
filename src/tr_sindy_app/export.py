@@ -303,8 +303,6 @@ def export_animation(
     xs = np.arange(0, w, step)
     xg, yg = np.meshgrid(xs, ys)
     extent = [0, w * meters_per_pixel, h * meters_per_pixel, 0]
-    from .theme import Theme
-
     fig, ax = plt.subplots(figsize=(8, 8))
 
     def animate(fidx):
@@ -315,7 +313,7 @@ def export_animation(
             yg * meters_per_pixel,
             np.asarray(u_mmap[fidx])[ys[:, None], xs[None, :]],
             np.asarray(v_mmap[fidx])[ys[:, None], xs[None, :]],
-            color=Theme.ACCENT,
+            color="#2F6BD8",
             angles="xy",
             scale=scale,
             width=width,
@@ -326,7 +324,7 @@ def export_animation(
             yg * meters_per_pixel,
             pred[fidx, ys[:, None], xs[None, :], 0],
             pred[fidx, ys[:, None], xs[None, :], 1],
-            color=Theme.MAGENTA,
+            color="#D9480F",
             angles="xy",
             scale=scale,
             width=width,

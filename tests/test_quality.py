@@ -95,11 +95,21 @@ class TestReplaceOutliers:
 # ---------------------------------------------------------------------
 class TestEstimateNoise:
     def test_zero_noise_for_constant(self):
-        result = quality.estimate_noise(np.zeros((20, 20)))
+        import warnings
+
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            result = quality.estimate_noise(np.zeros((20, 20)))
         assert result["noise_sigma"] == pytest.approx(0.0, abs=1e-10)
+        assert np.isfinite(result["snr_db"])
+        assert result["snr_db"] == pytest.approx(0.0)
+        runtime_warns = [w for w in rec if issubclass(w.category, RuntimeWarning)]
+        assert len(runtime_warns) == 0
 
     def test_detects_noise(self):
         rng = np.random.default_rng(42)
-        field = rng.standard_normal((50, 50)) * 5.0
+        field = rng.standard_normal((80, 80)) * 5.0
         result = quality.estimate_noise(field)
-        assert result["noise_sigma"] > 0
+        # Laplacian MAD normalized by 0.6745*sqrt(20) should recover sigma ~ 5.0
+        assert result["noise_sigma"] == pytest.approx(5.0, rel=0.15)
+        assert np.isfinite(result["snr_db"])

@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Godot 4.7 UI (`godot/`)** adopting the FieldForge daylight design system
+  ([DESIGN.md](DESIGN.md)): floating white cards on pale sky `#EEF2F5`, Urbanist
+  tabular typography, native monochrome `LineChart.gd` charts with hover ink
+  value pills, 96-step `ColorLegend.gd` colorbars, interactive `RoiDialog.gd`
+  calibration, `SettingsDialog.gd`, and adaptive desktop/phone layout.
+- **Dual-transport JSON-RPC bridge (`src/tr_sindy_app/bridge/`)**:
+  newline-delimited JSON over `stdio` (desktop) and `TCP` (`127.0.0.1:18765`,
+  `serve_tcp`, Android-friendly) with async worker jobs, cancellation, and
+  daylight-styled matplotlib field renderers (`plots.py`).
+- **Export presets (`godot/export_presets.cfg`)** for Linux x86_64, Windows
+  Desktop x86_64, and Android arm64 (`com.turbulencerealm.sindy`).
+- **Surrogate Inference tab (`InferencePage.gd`)**: load exported `.pt` models
+  or attach the last trained surrogate, run video-backed or standalone
+  inference, step through multi-frame / time-sweep rollouts with Play/Pause,
+  and export inferred velocity fields as `.npz`, `.csv`, or `.png`.
+- **SINDy Free-Rollout mode**: optional long-horizon stability rollout
+  (`free_rollout=True`) integrating purely from frame 1 with automatic
+  divergence clipping (`10 * max(|V_flow|)`).
+- **CUDA GPU support hook**: `TR_TORCH_INDEX_URL` support in Linux/Windows
+  build scripts and `scripts/enable_cuda_venv.sh` for switching `.venv` to
+  CUDA PyTorch.
+- **Android scoped-storage & release keystore polish**: `TRPythonPlugin.copyUriToCache`
+  helper for SAF `content://` video URIs and `TR_KEYSTORE_PATH` /
+  `TR_KEYSTORE_USER` / `TR_KEYSTORE_PASS` overrides in `scripts/build_android_apk.sh`.
+- **Bridge test suite (`tests/test_bridge.py`)** covering direct handler
+  pipelines, stdio subprocess round-trip, and TCP round-trip.
+
+### Removed
+- Retired legacy PyQt6 GUI modules (`gui.py`, `roi_dialog.py`,
+  `settings_dialog.py`, `theme.py`, `glass_background.py`) and removed `PyQt6`
+  / `pytest-qt` dependencies. `run.py` and `tr_sindy_app.app:main` now launch
+  the Godot 4.7 frontend.
+
 ## [2.2.1] - 2026-07-02
 
 ### Fixed

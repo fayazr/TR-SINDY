@@ -66,6 +66,47 @@ class TestMmapGradient:
         grad = sindy_core.mmap_gradient(arr, axis=1)
         assert grad.shape == arr.shape
 
+    def test_gradient_physical_spacing_and_singleton_axis(self):
+        dx = 0.02
+        xs = np.arange(10, dtype=np.float32) * dx
+        arr = np.broadcast_to(3.5 * xs, (5, 10)).copy()
+        grad = sindy_core.mmap_gradient(arr, axis=1, spacing=dx)
+        np.testing.assert_allclose(grad, 3.5, atol=1e-4)
+
+        single = np.ones((1, 5), dtype=np.float32)
+        g_single = sindy_core.mmap_gradient(single, axis=0, spacing=0.1)
+        np.testing.assert_array_equal(g_single, np.zeros_like(single))
+
+
+class TestPhysicalDatasetAndIntegration:
+    def test_build_sindy_dataset_physical_units(self):
+        dt = 0.1
+        dx = 0.02
+        t = np.arange(6, dtype=np.float32)[:, None, None] * dt
+        y = np.arange(8, dtype=np.float32)[None, :, None] * dx
+        x = np.arange(10, dtype=np.float32)[None, None, :] * dx
+        u = (2.0 * x + 3.0 * y + 4.0 * t).astype(np.float32)
+        v = (-1.5 * x + 0.5 * y - 2.0 * t).astype(np.float32)
+        X, Xdot, names = sindy_core.build_sindy_dataset(u, v, dt=dt, dx=dx, dy=dx)
+        assert names == ["u", "v", "u_x", "u_y", "v_x", "v_y", "u_xy", "v_xy"]
+        np.testing.assert_allclose(X[:, 2], 2.0, atol=1e-3)   # u_x
+        np.testing.assert_allclose(X[:, 3], 3.0, atol=1e-3)   # u_y
+        np.testing.assert_allclose(X[:, 4], -1.5, atol=1e-3)  # v_x
+        np.testing.assert_allclose(X[:, 5], 0.5, atol=1e-3)   # v_y
+        np.testing.assert_allclose(Xdot[:, 0], 4.0, atol=1e-3)   # u_t
+        np.testing.assert_allclose(Xdot[:, 1], -2.0, atol=1e-3)  # v_t
+
+    def test_integrate_velocity_step_exact_for_linear_accel(self):
+        # u(t) = 1.0 + 2.0*t + 0.5*3.0*t^2 -> a(t) = 2.0 + 3.0*t
+        dt = 0.05
+        u0 = np.full((4, 4), 1.0, dtype=np.float32)
+        v0 = np.full((4, 4), -0.5, dtype=np.float32)
+        a0 = np.stack([np.full((4, 4), 2.0), np.full((4, 4), -1.0)], axis=-1).astype(np.float32)
+        a1 = np.stack([np.full((4, 4), 2.0 + 3.0 * dt), np.full((4, 4), -1.0)], axis=-1).astype(np.float32)
+        u1, v1 = sindy_core.integrate_velocity_step(u0, v0, a0, a1, dt)
+        np.testing.assert_allclose(u1, 1.0 + 2.0 * dt + 0.5 * 3.0 * dt**2, atol=1e-6)
+        np.testing.assert_allclose(v1, -0.5 - 1.0 * dt, atol=1e-6)
+
 
 class TestTimeDelayEmbedding:
     def test_shape(self):

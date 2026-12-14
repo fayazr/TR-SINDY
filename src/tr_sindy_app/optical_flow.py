@@ -90,38 +90,34 @@ def lucas_kanade(
     if params:
         p.update(params)
     h, w = prev_gray.shape[:2]
-    ys, xs = np.mgrid[0:h, 0:w]
+    step = max(2, int(grid_step))
+    ys, xs = np.mgrid[0:h:step, 0:w:step]
     pts0 = np.ascontiguousarray(
-        np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)[::grid_step]
+        np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)
     )
     pts1, st, _err = cv2.calcOpticalFlowPyrLK(prev_gray, curr_gray, pts0, None, **p)
     if pts1 is None:
         return np.zeros((h, w, 2), np.float32)
-    st = st.ravel().astype(bool)
+    st = st.ravel().astype(bool) & np.isfinite(pts1).all(axis=1)
     src = pts0[st]
     dst = pts1[st] - pts0[st]
     if src.shape[0] < 4:
         return np.zeros((h, w, 2), np.float32)
-    gx, gy = np.meshgrid(np.arange(w), np.arange(h))
+    from scipy.interpolate import griddata
+
+    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     flow = np.zeros((h, w, 2), np.float32)
     for ch in (0, 1):
-        vals = dst[:, ch]
-        grid = None
-        if hasattr(cv2, "gridData"):
-            try:
-                grid = cv2.gridData(
-                    (src.astype(np.float32),),
-                    vals.astype(np.float32),
-                    (gx.astype(np.float32), gy.astype(np.float32)),
-                    interpolation=cv2.INTER_CUBIC,
-                )
-            except Exception:
-                grid = None
-        if grid is None:
-            from .quality import rbf_interpolate
-
-            grid = rbf_interpolate(src, vals, gx, gy)
-        flow[..., ch] = grid
+        vals = dst[:, ch].astype(np.float32)
+        grid = griddata(src, vals, (gx, gy), method="linear")
+        if grid is None or np.isnan(grid).any():
+            nearest = griddata(src, vals, (gx, gy), method="nearest")
+            if grid is None:
+                grid = nearest
+            else:
+                nan_mask = np.isnan(grid)
+                grid[nan_mask] = nearest[nan_mask]
+        flow[..., ch] = grid.astype(np.float32)
     return flow
 
 
@@ -197,7 +193,8 @@ def _raft_like(prev_gray, curr_gray, name: str = "raft") -> np.ndarray:
     with warnings.catch_warnings(), torch.no_grad():
         warnings.simplefilter("ignore")
         flow = model(_to_rgb_tensor(a), _to_rgb_tensor(b))[-1]
-    flow = flow[0].cpu().numpy()[:h, :w]
+    # torchvision RAFT returns (B, 2, H_pad, W_pad) -> transpose to (H, W, 2)
+    flow = flow[0].cpu().numpy().transpose(1, 2, 0)[:h, :w]
     return flow.astype(np.float32)
 
 
@@ -260,12 +257,17 @@ def compute_pair_multiscale(
     flow = compute_pair(pyr_prev[-1], pyr_curr[-1], backend, params)
     for lvl in range(levels - 2, -1, -1):
         h_l, w_l = pyr_prev[lvl].shape[:2]
-        flow = cv2.resize(flow, (w_l, h_l), interpolation=cv2.INTER_CUBIC) * 2.0
+        scale_x = w_l / float(flow.shape[1])
+        scale_y = h_l / float(flow.shape[0])
+        flow = cv2.resize(flow, (w_l, h_l), interpolation=cv2.INTER_CUBIC)
+        flow[..., 0] *= scale_x
+        flow[..., 1] *= scale_y
         warped = cv2.remap(
             pyr_curr[lvl],
-            (np.arange(w_l)[None, :] + flow[..., 0]).astype(np.float32),
-            (np.arange(h_l)[:, None] + flow[..., 1]).astype(np.float32),
+            (np.arange(w_l, dtype=np.float32)[None, :] + flow[..., 0]).astype(np.float32),
+            (np.arange(h_l, dtype=np.float32)[:, None] + flow[..., 1]).astype(np.float32),
             cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
         )
         fine = compute_pair(pyr_prev[lvl], warped, backend, params)
         flow = flow + fine
@@ -305,8 +307,15 @@ def _moving_avg(x: np.ndarray, k: int) -> np.ndarray:
     """Moving average along axis 0 with edge replication."""
     t = x.shape[0]
     out = np.empty_like(x)
-    pad = k // 2
-    xp = np.concatenate([np.repeat(x[:1], pad, axis=0), x, np.repeat(x[-1:], pad, axis=0)], axis=0)
+    pad_left = k // 2
+    pad_right = k - 1 - pad_left
+    parts = []
+    if pad_left > 0:
+        parts.append(np.repeat(x[:1], pad_left, axis=0))
+    parts.append(x)
+    if pad_right > 0:
+        parts.append(np.repeat(x[-1:], pad_right, axis=0))
+    xp = np.concatenate(parts, axis=0)
     for i in range(t):
         out[i] = xp[i : i + k].mean(axis=0)
     return out
@@ -334,11 +343,19 @@ def forward_backward_error(prev_gray, curr_gray, flow: np.ndarray) -> np.ndarray
         flags=0,
     )
     h, w = flow.shape[:2]
-    xs, ys = np.meshgrid(np.arange(w), np.arange(h))
-    fwd = flow
-    bx = fb[..., 0]
-    by = fb[..., 1]
-    err = np.sqrt((fwd[..., 0] + bx) ** 2 + (fwd[..., 1] + by) ** 2)
+    xs, ys = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    fwd = flow.astype(np.float32, copy=False)
+    # Warp backward flow to the forward-displaced pixel (x + u_fwd, y + v_fwd)
+    map_x = xs + fwd[..., 0]
+    map_y = ys + fwd[..., 1]
+    fb_warped = cv2.remap(
+        fb.astype(np.float32, copy=False),
+        map_x,
+        map_y,
+        cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    err = np.sqrt((fwd[..., 0] + fb_warped[..., 0]) ** 2 + (fwd[..., 1] + fb_warped[..., 1]) ** 2)
     return err.astype(np.float32)
 
 
@@ -381,14 +398,17 @@ class FlowConfig:
 
 def _denoise(gray, cfg: FlowConfig):
     if cfg.enable_gauss:
-        gray = cv2.GaussianBlur(gray, (cfg.gauss_ksize, cfg.gauss_ksize), cfg.gauss_sigma)
+        k = max(1, int(cfg.gauss_ksize) | 1)
+        gray = cv2.GaussianBlur(gray, (k, k), float(cfg.gauss_sigma))
     if cfg.enable_nlm:
+        tmpl = max(1, int(cfg.nlm_template) | 1)
+        srch = max(tmpl, int(cfg.nlm_search) | 1)
         gray = cv2.fastNlMeansDenoising(
             gray,
             None,
-            h=cfg.nlm_h,
-            templateWindowSize=cfg.nlm_template,
-            searchWindowSize=cfg.nlm_search,
+            h=float(cfg.nlm_h),
+            templateWindowSize=tmpl,
+            searchWindowSize=srch,
         )
     return gray
 
@@ -417,7 +437,9 @@ def _close_memmap(mm) -> None:
     except Exception:
         pass
     try:
-        del mm
+        underlying = getattr(mm, "_mmap", None)
+        if underlying is not None:
+            underlying.close()
     except Exception:
         pass
     gc.collect()
@@ -448,6 +470,17 @@ def process_video(
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n_frames = max(total - 1, 1)
 
+    ret, prev_full = cap.read()
+    if not ret:
+        cap.release()
+        raise RuntimeError("Could not read first frame from video.")
+    fh, fw = prev_full.shape[:2]
+    xa = max(0, min(xa, fw - 1))
+    ya = max(0, min(ya, fh - 1))
+    xb = max(xa + 1, min(xb, fw))
+    yb = max(ya + 1, min(yb, fh))
+    roi_w, roi_h = xb - xa, yb - ya
+
     # Remove stale memmap files.  On Windows these may still be locked by
     # a previous run whose memmap objects have not yet been GC'd; the
     # _close_memmap helper (called at the end of every run) handles that.
@@ -459,14 +492,6 @@ def process_video(
     frame_mmap = np.memmap(
         mmap_paths["frames"], dtype=np.uint8, mode="w+", shape=(n_frames, roi_h, roi_w)
     )
-
-    ret, prev_full = cap.read()
-    if not ret:
-        cap.release()
-        _close_memmap(u_mmap)
-        _close_memmap(v_mmap)
-        _close_memmap(frame_mmap)
-        raise RuntimeError("Could not read first frame from video.")
     prev_gray = _denoise(cv2.cvtColor(prev_full[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
 
     quality_log = []
@@ -492,7 +517,6 @@ def process_video(
                 u_mmap[i] = flow[..., 0] * meters_per_pixel * fps
                 v_mmap[i] = flow[..., 1] * meters_per_pixel * fps
             frame_mmap[i] = curr_gray
-            frame_mmap.flush()
 
             # Quality metrics must use the *predecessor* frame, so compute
             # them BEFORE updating prev_gray.
@@ -525,6 +549,9 @@ def process_video(
     _close_memmap(v_mmap)
     _close_memmap(frame_mmap)
 
+    if frames_written == 0:
+        raise RuntimeError("Video must contain at least 2 frames for optical flow.")
+
     return {
         "frames": frames_written,
         "roi_h": roi_h,
@@ -539,8 +566,6 @@ def process_video(
 
 def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     """Compose an HSV + quiver preview frame (BGR) for live display."""
-    from .theme import Theme
-
     rgb_disp = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
     hsv = np.zeros_like(rgb_disp)
@@ -554,7 +579,8 @@ def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     ygrid, xgrid = np.mgrid[0:h:grid_step, 0:w:grid_step]
     uf = flow[..., 0][ygrid, xgrid]
     vf = flow[..., 1][ygrid, xgrid]
+    arrow_bgr = (15, 72, 217)  # daylight accent orange (#D9480F in BGR)
     for x, y, du, dv in zip(xgrid.ravel(), ygrid.ravel(), uf.ravel(), vf.ravel()):
         tip = (int(round(x + du * 2)), int(round(y + dv * 2)))
-        cv2.arrowedLine(preview, (int(x), int(y)), tip, Theme.BGR_MAGENTA, 1, tipLength=0.28)
+        cv2.arrowedLine(preview, (int(x), int(y)), tip, arrow_bgr, 1, tipLength=0.28)
     return preview
