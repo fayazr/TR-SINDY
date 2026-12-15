@@ -68,6 +68,10 @@ var _shot_frames_left := -1
 var _demo_video := ""
 var _demo_started := false
 var _demo_ready_for_shot := false
+var _tour_mode := false
+var _tour_cursor
+var _tour_frame := 0
+var _tour_last_done := ""
 
 
 func _ready() -> void:
@@ -78,14 +82,15 @@ func _ready() -> void:
 	elif _shot_path != "":
 		_shot_frames_left = 12
 	_demo_video = OS.get_environment("TR_DEMO").strip_edges()
+	_tour_mode = OS.get_environment("TR_TOUR") == "1"
 	_is_mobile = OS.has_feature("android") or OS.get_environment("TR_MOBILE") == "1" or get_viewport_rect().size.x < 860.0
 
 	theme = UiTheme.build(1.0, _is_mobile)
 	_build_shell()
 	_build_dialogs()
 
-	# Splash screen (skip delay when taking automated screenshots)
-	if _shot_path == "":
+	# Splash screen (skip delay when taking automated screenshots or tour recording)
+	if _shot_path == "" and not _tour_mode:
 		var layer := CanvasLayer.new()
 		layer.layer = 10
 		add_child(layer)
@@ -106,6 +111,14 @@ func _ready() -> void:
 		var idx := PAGES.find(req_page)
 		if idx >= 0:
 			_select_page(idx)
+
+	if _tour_mode:
+		var cl := CanvasLayer.new()
+		cl.layer = 100
+		add_child(cl)
+		var tc_script: GDScript = load("res://scripts/TourCursor.gd")
+		_tour_cursor = tc_script.new()
+		cl.add_child(_tour_cursor)
 
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_apply_responsive()
@@ -645,7 +658,9 @@ func _on_backend_ready(info: Dictionary) -> void:
 		_splash.finish(0.35)
 
 	# Auto-load demo video if TR_DEMO is provided
-	if _demo_video != "" and not _demo_started:
+	if _tour_mode:
+		_run_tour()
+	elif _demo_video != "" and not _demo_started:
 		_demo_started = true
 		_open_video_path(_demo_video, true)
 
@@ -699,6 +714,7 @@ func _on_backend_event(ev: Dictionary) -> void:
 
 
 func _handle_job_done(job: String, res: Dictionary) -> void:
+	_tour_last_done = job
 	match job:
 		"optical_flow":
 			_n_frames = int(res.get("frames", 0))
@@ -966,6 +982,7 @@ func _show_error(msg: String) -> void:
 #  Automated screenshot hook (TR_SHOT / TR_SHOT_FRAMES / TR_DEMO)
 # ------------------------------------------------------------------
 func _process(_delta: float) -> void:
+	_tour_frame += 1
 	if _shot_path == "" or _shot_frames_left < 0:
 		return
 	if _demo_video != "" and not _demo_ready_for_shot:
@@ -977,3 +994,89 @@ func _process(_delta: float) -> void:
 			img.save_png(_shot_path)
 		_backend.shutdown()
 		get_tree().quit(0)
+
+
+func _wait_job(job_name: String, max_frames: int = 360) -> void:
+	var n := 0
+	while _tour_last_done != job_name and n < max_frames:
+		await get_tree().process_frame
+		n += 1
+
+
+func _run_tour() -> void:
+	var vid := OS.get_environment("TR_TOUR_VIDEO").strip_edges()
+	if vid == "":
+		vid = "/mnt/StorageDrive/TR-SINDY/docs/film/candle_tour.mp4"
+	await _tour_cursor.wait_frames(12)
+	print("TOUR_MARK setup ", _tour_frame)
+	await _tour_cursor.click_control(_setup_page._btn_open, 14, 6)
+	_open_video_path(vid, false)
+	await _tour_cursor.wait_frames(28)
+
+	# Click ROI & scale dialog, show ROI drag & scale calibration
+	await _tour_cursor.click_control(_setup_page._btn_roi, 16, 8)
+	_open_roi_dialog()
+	await _tour_cursor.wait_frames(18)
+	var vp := get_viewport_rect().size
+	await _tour_cursor.move_to(Vector2(vp.x * 0.38, vp.y * 0.25), 14)
+	_tour_cursor.trigger_click()
+	for i in range(1, 20):
+		var u := float(i) / 19.0
+		var p := Vector2(vp.x * 0.38, vp.y * 0.25).lerp(Vector2(vp.x * 0.62, vp.y * 0.72), u)
+		_tour_cursor.set_pos(p)
+		_tour_cursor.set_drag_rect(true, Vector2(vp.x * 0.38, vp.y * 0.25), p)
+		await get_tree().process_frame
+	_tour_cursor.set_drag_rect(false)
+	await _tour_cursor.wait_frames(14)
+	_roi_dialog.hide()
+	_on_roi_applied([170, 12, 300, 330], 125.0, 0.1)
+	await _tour_cursor.wait_frames(16)
+
+	# Run optical flow
+	_tour_last_done = ""
+	await _tour_cursor.click_control(_setup_page._btn_flow, 16, 8)
+	_run_optical_flow(_setup_page.get_flow_config())
+	await _wait_job("optical_flow", 480)
+	await _tour_cursor.wait_frames(30)
+
+	# SINDy discovery
+	print("TOUR_MARK sindy ", _tour_frame)
+	_tour_last_done = ""
+	await _tour_cursor.click_control(_setup_page._btn_sindy, 16, 8)
+	_run_sindy(_setup_page.get_sindy_config())
+	await _wait_job("sindy", 480)
+	_tour_last_done = ""
+	_run_prediction(false, false)
+	await _wait_job("prediction", 480)
+	await _tour_cursor.wait_frames(42)
+
+	# Visualization tab
+	print("TOUR_MARK viz ", _tour_frame)
+	await _tour_cursor.click_control(_nav_btns[1], 18, 8)
+	_select_page(1)
+	await _tour_cursor.wait_frames(36)
+	# Switch plot dropdown to Vorticity if available
+	if _viz_page._kind_opt != null and _viz_page._kind_opt.item_count > 2:
+		await _tour_cursor.click_control(_viz_page._kind_opt, 16, 6)
+		_viz_page._kind_opt.select(2)
+		_viz_page._kind_opt.item_selected.emit(2)
+		await _tour_cursor.wait_frames(40)
+
+	# ML Models & Inference tabs
+	print("TOUR_MARK ml ", _tour_frame)
+	await _tour_cursor.click_control(_nav_btns[2], 18, 8)
+	_select_page(2)
+	await _tour_cursor.wait_frames(36)
+	await _tour_cursor.click_control(_nav_btns[3], 14, 8)
+	_select_page(3)
+	await _tour_cursor.wait_frames(36)
+
+	# Export tab
+	print("TOUR_MARK export ", _tour_frame)
+	await _tour_cursor.click_control(_nav_btns[4], 16, 8)
+	_select_page(4)
+	await _tour_cursor.wait_frames(40)
+
+	print("TOUR_MARK end ", _tour_frame)
+	_backend.shutdown()
+	get_tree().quit(0)

@@ -9,7 +9,7 @@
       "id": "intro",
       "lines": [
         "Welcome to Drishti Vision — a cross-platform scientific instrument for video-based fluid-flow analysis.",
-        "Built on Godot four and Python, it turns raw flow footage — like this rising candle plume — into velocity fields, governing equations, and neural surrogates."
+        "It turns raw flow footage — like this rising candle plume — into velocity fields, governing equations, and neural surrogates."
       ]
     },
     {

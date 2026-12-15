@@ -1,28 +1,18 @@
 <div id="stage">
 
-  <!-- SCENE 1: INTRO -->
+  <!-- SCENE 1: CLEAN INTRO -->
   <section id="sc-intro" class="scene">
     <div class="intro-grid">
       <div class="intro-left">
-        <div class="intro-badge" id="in-badge">
-          <img src="img/logo.png" alt="Drishti Vision">
-          <span>FIELDFORGE DAYLIGHT · GODOT 4.7 + PYTHON</span>
-        </div>
+        <img src="img/logo.png" alt="Drishti Vision" style="width:72px;height:72px;border-radius:18px;box-shadow:0 10px 26px rgba(15,23,36,0.14);">
         <h1 class="intro-h1" id="in-h1">Drishti <span class="accent-u">Vision</span></h1>
         <p class="intro-sub" id="in-sub">Video-based fluid-flow analysis with dense optical flow, Sparse Identification of Nonlinear Dynamics, and neural physics surrogates.</p>
-        <div class="intro-pills" id="in-pills">
-          <span class="intro-pill">Optical Flow (Farneback · RAFT)</span>
-          <span class="intro-pill">6 SINDy Methods</span>
-          <span class="intro-pill">POD &amp; Spectra</span>
-          <span class="intro-pill">PINN · FNO · DeepONet</span>
-          <span class="intro-pill">Linux · Windows · Android</span>
-        </div>
       </div>
       <div class="intro-frame" id="in-frame">
         <div class="vid-box">
           <img id="img-intro-raw" src="footage/raw/0000.jpg" alt="Candle plume">
           <img id="img-intro-flow" src="footage/flow/0000.jpg" alt="Optical flow" style="opacity:0">
-          <div class="vid-chip"><span class="dot"></span><span id="in-chip-txt">Candle-flow-2.mp4 · 1280×720 · 24 fps</span></div>
+          <div class="vid-chip"><span id="in-chip-txt">Candle-flow-2.mp4 · 1280×720 · 24 fps</span></div>
         </div>
         <div class="cbar-wrap">
           <span>Velocity |V|</span>
@@ -33,300 +23,76 @@
     </div>
   </section>
 
-  <!-- SCENE 2: SETUP & OPTICAL FLOW -->
+  <!-- SCENE 2: REAL APP — SETUP, ROI & OPTICAL FLOW -->
   <section id="sc-flow" class="scene">
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">
-          <img src="img/logo.png" alt="">
-          <span class="brand-name">Drishti Vision</span><span class="brand-sub">v3.0</span>
-        </div>
-        <div class="tabs">
-          <div class="tab active">Setup</div>
-          <div class="tab">Visualization</div>
-          <div class="tab">ML Models</div>
-          <div class="tab">Inference</div>
-          <div class="tab">Export</div>
-        </div>
-        <div class="badges">
-          <span class="step-pill done">1 · Flow</span>
-          <span class="step-pill">2 · SINDy</span>
-          <span class="step-pill">3 · Predict</span>
-          <span class="cta-pill">Run pipeline</span>
-        </div>
+    <div class="shell" style="inset:24px 42px 116px 42px;gap:12px;">
+      <div class="card-title" style="padding:0 6px;">
+        <span style="font-size:20px;font-weight:700;">1 · Setup, ROI Selection, Calibration &amp; Optical Flow</span>
+        <span class="card-tag">Live App Capture · Candle-flow-2.mp4</span>
       </div>
-
-      <div class="workspace">
-        <div class="card">
-          <div class="card-title">Video &amp; Calibration <span class="card-tag">Step 1</span></div>
-          <div class="ctrl-group">
-            <div class="ctrl-row"><span>Source</span><span class="val">Candle-flow-2.mp4</span></div>
-            <div class="ctrl-row"><span>Resolution</span><span class="val">1280×720 · 24 fps</span></div>
-            <div class="ctrl-row"><span>Scale (ROI)</span><span class="val">0.80 mm/px</span></div>
-          </div>
-          <div class="card-title" style="margin-top:6px;">Optical Flow Backend</div>
-          <div class="pill-grid" id="fl-backends">
-            <span class="chip on">Farneback</span>
-            <span class="chip">Lucas-Kanade</span>
-            <span class="chip">TV-L1</span>
-            <span class="chip">RAFT (Torch)</span>
-            <span class="chip">PWC-Net</span>
-          </div>
-          <div class="card-title" style="margin-top:6px;">Quality &amp; Preprocessing</div>
-          <div class="ctrl-group">
-            <div class="ctrl-row"><span>Multi-scale pyramid</span><span class="val">3 levels ✓</span></div>
-            <div class="ctrl-row"><span>Pre-denoise</span><span class="val">Gaussian / NLM</span></div>
-            <div class="ctrl-row"><span>Forward-backward check</span><span class="val">Active ✓</span></div>
-          </div>
-        </div>
-
-        <div class="col">
-          <div class="kpi-row">
-            <div class="kpi"><div class="kpi-label">Processed Frames</div><div class="kpi-val" id="k-fl-frames">191<span>fr</span></div><div class="kpi-sub">Farneback dense</div></div>
-            <div class="kpi"><div class="kpi-label">Mean Plume |V|</div><div class="kpi-val" id="k-fl-mean">0.073<span>m/s</span></div><div class="kpi-sub">calibrated field</div></div>
-            <div class="kpi"><div class="kpi-label">Peak Velocity</div><div class="kpi-val" id="k-fl-max">0.292<span>m/s</span></div><div class="kpi-sub">buoyant core</div></div>
-            <div class="kpi"><div class="kpi-label">FB Consistency</div><div class="kpi-val">98.4<span>%</span></div><div class="kpi-sub">low outlier error</div></div>
-          </div>
-          <div class="card" style="flex:1;">
-            <div class="card-title">Live Dense Velocity Field <span class="card-tag">ROI Crop · Scale Calibration · Turbo Quiver</span></div>
-            <div class="vid-box">
-              <img id="img-fl-raw" src="footage/raw/0000.jpg" alt="">
-              <img id="img-fl-flow" src="footage/flow/0000.jpg" alt="">
-              <div id="fl-roi-box" style="position:absolute;left:28%;top:4%;width:44%;height:88%;border:2.5px dashed #5DA9FF;border-radius:10px;box-shadow:0 0 0 9999px rgba(14,17,22,0.18);pointer-events:none;z-index:3;">
-                <span style="position:absolute;top:-1px;left:10px;background:#2F6BD8;color:#fff;font-size:12px;font-weight:700;padding:3px 9px;border-radius:0 0 8px 8px;font-family:'IBM Plex Mono',monospace;">ROI [360, 28, 560×640] · 0.80 mm/px</span>
-                <span style="position:absolute;bottom:12px;right:12px;background:rgba(14,17,22,0.84);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:8px;font-family:'IBM Plex Mono',monospace;border-bottom:3px solid #2ECC71;">↔ 100 mm scale</span>
-              </div>
-              <div class="vid-chip"><span class="dot blue"></span><span>ROI + Scale Calibrated · u(x,y,t), v(x,y,t)</span></div>
-            </div>
-            <div class="cbar-wrap">
-              <span>0.00 m/s</span><div class="cbar"></div><span id="fl-vmax">0.292 m/s</span>
-            </div>
-          </div>
+      <div class="card" style="flex:1;padding:10px;border-radius:22px;">
+        <div class="vid-box" style="border-radius:14px;background:#EEF2F5;">
+          <img id="img-tour-setup" src="footage/tour_setup/0000.jpg" alt="Drishti Vision Setup" style="object-fit:contain;background:#EEF2F5;">
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SCENE 3: SINDY DISCOVERY -->
+  <!-- SCENE 3: REAL APP — SINDY DISCOVERY -->
   <section id="sc-sindy" class="scene">
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">
-          <img src="img/logo.png" alt="">
-          <span class="brand-name">Drishti Vision</span><span class="brand-sub">SINDy Discovery</span>
-        </div>
-        <div class="tabs">
-          <div class="tab active">Setup</div>
-          <div class="tab">Visualization</div>
-          <div class="tab">ML Models</div>
-          <div class="tab">Inference</div>
-          <div class="tab">Export</div>
-        </div>
-        <div class="badges">
-          <span class="step-pill done">1 · Flow</span>
-          <span class="step-pill done">2 · SINDy</span>
-          <span class="step-pill done">3 · Predict</span>
-        </div>
+    <div class="shell" style="inset:24px 42px 116px 42px;gap:12px;">
+      <div class="card-title" style="padding:0 6px;">
+        <span style="font-size:20px;font-weight:700;">2 · Sparse Identification of Nonlinear Dynamics (SINDy)</span>
+        <span class="card-tag">Live App Capture · 6 SINDy Methods</span>
       </div>
-
-      <div class="workspace">
-        <div class="card">
-          <div class="card-title">6 SINDy Method Variants <span class="card-tag">Step 2</span></div>
-          <div class="pill-grid" id="si-methods">
-            <span class="chip on">Classical SINDy</span>
-            <span class="chip accent">SINDy-PI</span>
-            <span class="chip accent">PDE-FIND</span>
-            <span class="chip accent">WSINDy (Weak)</span>
-            <span class="chip accent">E-SINDy (Ensemble)</span>
-            <span class="chip accent">SINDYc (Control)</span>
-          </div>
-          <div class="card-title" style="margin-top:4px;">Sparse Regression Settings</div>
-          <div class="ctrl-group">
-            <div class="ctrl-row"><span>Feature Library</span><span class="val">Polynomial · deg 2</span></div>
-            <div class="ctrl-row"><span>Optimizer</span><span class="val">STLSQ / SR3 / FROLS</span></div>
-            <div class="ctrl-row"><span>Helmholtz ∇·u = 0</span><span class="val">Projection ✓</span></div>
-            <div class="ctrl-row"><span>Validation</span><span class="val">k-Fold CV + Free Rollout</span></div>
-          </div>
-        </div>
-
-        <div class="col">
-          <div class="kpi-row">
-            <div class="kpi"><div class="kpi-label">Active Terms</div><div class="kpi-val" id="k-si-terms">11<span>terms</span></div><div class="kpi-sub">sparse polynomial</div></div>
-            <div class="kpi"><div class="kpi-label">Prediction RMSE</div><div class="kpi-val" id="k-si-rmse">0.0010<span>m/s</span></div><div class="kpi-sub">one-step &amp; rollout</div></div>
-            <div class="kpi"><div class="kpi-label">Prediction MAE</div><div class="kpi-val" id="k-si-mae">0.0007<span>m/s</span></div><div class="kpi-sub">cross-validated</div></div>
-            <div class="kpi"><div class="kpi-label">Model R²</div><div class="kpi-val" id="k-si-r2">0.793<span>fit</span></div><div class="kpi-sub">Candle-flow-2</div></div>
-          </div>
-          <div class="card">
-            <div class="card-title">Discovered Governing Equations <span class="card-tag">Live PySINDy Output</span></div>
-            <div class="eq-box" id="si-eq-box">
-              <div class="eq-line" id="si-eq-u"><span class="eq-lhs">du/dt =</span> ...</div>
-              <div class="eq-line" id="si-eq-v"><span class="eq-lhs">dv/dt =</span> ...</div>
-            </div>
-          </div>
-          <div class="card" style="flex:1;">
-            <div class="card-title">SINDy Prediction Error per Frame <span class="card-tag">RMSE &amp; MAE (m/s)</span></div>
-            <svg id="svg-rmse" class="chart-svg" viewBox="0 0 920 220"></svg>
-          </div>
+      <div class="card" style="flex:1;padding:10px;border-radius:22px;">
+        <div class="vid-box" style="border-radius:14px;background:#EEF2F5;">
+          <img id="img-tour-sindy" src="footage/tour_sindy/0000.jpg" alt="Drishti Vision SINDy" style="object-fit:contain;background:#EEF2F5;">
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SCENE 4: VISUALIZATION & PHYSICS -->
+  <!-- SCENE 4: REAL APP — VISUALIZATION & PHYSICS -->
   <section id="sc-viz" class="scene">
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">
-          <img src="img/logo.png" alt="">
-          <span class="brand-name">Drishti Vision</span><span class="brand-sub">Field &amp; Spectral Analysis</span>
-        </div>
-        <div class="tabs">
-          <div class="tab">Setup</div>
-          <div class="tab active">Visualization</div>
-          <div class="tab">ML Models</div>
-          <div class="tab">Inference</div>
-          <div class="tab">Export</div>
-        </div>
-        <div class="badges">
-          <span class="step-pill done">Vorticity · POD · DMD · Spectra</span>
-        </div>
+    <div class="shell" style="inset:24px 42px 116px 42px;gap:12px;">
+      <div class="card-title" style="padding:0 6px;">
+        <span style="font-size:20px;font-weight:700;">3 · Visualization, Vorticity, POD &amp; Energy Spectra</span>
+        <span class="card-tag">Live App Capture · Visualization Tab</span>
       </div>
-
-      <div class="kpi-row">
-        <div class="kpi"><div class="kpi-label">Reynolds Number</div><div class="kpi-val" id="k-vz-re">387.3<span>Re</span></div><div class="kpi-sub">UL / ν (buoyant plume)</div></div>
-        <div class="kpi"><div class="kpi-label">Peak Vorticity |ω|</div><div class="kpi-val" id="k-vz-vort">17.5<span>1/s</span></div><div class="kpi-sub">ω = ∂v/∂x − ∂u/∂y</div></div>
-        <div class="kpi"><div class="kpi-label">Turbulence Intensity</div><div class="kpi-val" id="k-vz-ti">15.0<span>%</span></div><div class="kpi-sub">shear-layer fluctuations</div></div>
-        <div class="kpi"><div class="kpi-label">POD Top 5 Modes</div><div class="kpi-val" id="k-vz-pod">59.8<span>%</span></div><div class="kpi-sub">cumulative energy</div></div>
-      </div>
-
-      <div class="workspace wide" style="flex:1;">
-        <div class="card">
-          <div class="card-title">Live Vorticity Field (RdBu_r) <span class="card-tag">Shear-Layer Roll-Up</span></div>
-          <div class="vid-box">
-            <img id="img-vz-vort" src="footage/vorticity/0000.jpg" alt="Vorticity">
-            <div class="vid-chip"><span class="dot orange"></span><span>Counter-rotating thermal eddies</span></div>
-          </div>
-          <div class="cbar-wrap">
-            <span>−17.5 s⁻¹</span><div class="cbar rdbu"></div><span>+17.5 s⁻¹</span>
-          </div>
-        </div>
-
-        <div class="col">
-          <div class="card" style="flex:1;">
-            <div class="card-title">POD Cumulative Energy <span class="card-tag">Modes 1–12</span></div>
-            <svg id="svg-pod" class="chart-svg" viewBox="0 0 760 210"></svg>
-          </div>
-          <div class="card" style="flex:1;">
-            <div class="card-title">Isotropic Spatial Energy Spectrum <span class="card-tag">log₁₀ E(k)</span></div>
-            <svg id="svg-spec" class="chart-svg" viewBox="0 0 760 210"></svg>
-          </div>
+      <div class="card" style="flex:1;padding:10px;border-radius:22px;">
+        <div class="vid-box" style="border-radius:14px;background:#EEF2F5;">
+          <img id="img-tour-viz" src="footage/tour_viz/0000.jpg" alt="Drishti Vision Visualization" style="object-fit:contain;background:#EEF2F5;">
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SCENE 5: ML MODELS & INFERENCE -->
+  <!-- SCENE 5: REAL APP — ML MODELS & INFERENCE -->
   <section id="sc-ml" class="scene">
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">
-          <img src="img/logo.png" alt="">
-          <span class="brand-name">Drishti Vision</span><span class="brand-sub">Neural Surrogates &amp; Inference</span>
-        </div>
-        <div class="tabs">
-          <div class="tab">Setup</div>
-          <div class="tab">Visualization</div>
-          <div class="tab active">ML Models</div>
-          <div class="tab active" style="background:#2F6BD8;">Inference</div>
-          <div class="tab">Export</div>
-        </div>
-        <div class="badges">
-          <span class="step-pill done">PyTorch · CUDA Ready</span>
-        </div>
+    <div class="shell" style="inset:24px 42px 116px 42px;gap:12px;">
+      <div class="card-title" style="padding:0 6px;">
+        <span style="font-size:20px;font-weight:700;">4 · Neural Surrogates (PINN · FNO · DeepONet) &amp; Live Inference</span>
+        <span class="card-tag">Live App Capture · ML Models &amp; Inference Tabs</span>
       </div>
-
-      <div class="ml-grid" id="ml-cards">
-        <div class="ml-card hi">
-          <div>
-            <div class="ml-name">PINN (Navier-Stokes)</div>
-            <p class="ml-desc">Physics-Informed Neural Network enforcing 2D incompressible momentum &amp; continuity residuals.</p>
-          </div>
-          <div class="ml-meta">λ_data + λ_pde · .pt checkpoint</div>
-        </div>
-        <div class="ml-card">
-          <div>
-            <div class="ml-name">FNO-2D</div>
-            <p class="ml-desc">Fourier Neural Operator learning resolution-invariant next-step velocity fields in spectral space.</p>
-          </div>
-          <div class="ml-meta">Spectral Conv2D · Fast Rollout</div>
-        </div>
-        <div class="ml-card">
-          <div>
-            <div class="ml-name">DeepONet</div>
-            <p class="ml-desc">Branch-trunk operator network mapping sparse sensor readings to continuous queried flow fields.</p>
-          </div>
-          <div class="ml-meta">Sensor-to-Field Operator</div>
-        </div>
-        <div class="ml-card">
-          <div>
-            <div class="ml-name">Autoencoder-SINDy</div>
-            <p class="ml-desc">Compresses high-dimensional flow snapshots into a low-rank latent manifold with sparse dynamics.</p>
-          </div>
-          <div class="ml-meta">Latent ODE Discovery</div>
-        </div>
-        <div class="ml-card">
-          <div>
-            <div class="ml-name">ConvLSTM &amp; Flow VAE</div>
-            <p class="ml-desc">Spatiotemporal sequence forecasting and generative variational flow-field synthesis.</p>
-          </div>
-          <div class="ml-meta">Multi-Frame Forecast &amp; Sampling</div>
-        </div>
-        <div class="ml-card hi">
-          <div>
-            <div class="ml-name">Live Inference Tab</div>
-            <p class="ml-desc">Load exported .pt checkpoints, play multi-frame time-sweep rollouts, and export .npz, .csv, or .png fields.</p>
-          </div>
-          <div class="ml-meta">Video-Backed or Standalone</div>
+      <div class="card" style="flex:1;padding:10px;border-radius:22px;">
+        <div class="vid-box" style="border-radius:14px;background:#EEF2F5;">
+          <img id="img-tour-ml" src="footage/tour_ml/0000.jpg" alt="Drishti Vision ML & Inference" style="object-fit:contain;background:#EEF2F5;">
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SCENE 6: EXPORT & PROVENANCE -->
+  <!-- SCENE 6: REAL APP — EXPORT & PROVENANCE -->
   <section id="sc-export" class="scene">
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">
-          <img src="img/logo.png" alt="">
-          <span class="brand-name">Drishti Vision</span><span class="brand-sub">Reproducible Export</span>
-        </div>
-        <div class="tabs">
-          <div class="tab">Setup</div>
-          <div class="tab">Visualization</div>
-          <div class="tab">ML Models</div>
-          <div class="tab">Inference</div>
-          <div class="tab active">Export</div>
-        </div>
-        <div class="badges">
-          <span class="step-pill done">SHA-256 Provenance Embedded</span>
-        </div>
+    <div class="shell" style="inset:24px 42px 116px 42px;gap:12px;">
+      <div class="card-title" style="padding:0 6px;">
+        <span style="font-size:20px;font-weight:700;">5 · Reproducible Export &amp; Provenance</span>
+        <span class="card-tag">Live App Capture · Export Tab</span>
       </div>
-
-      <div class="card" style="flex:1; justify-content:space-between;">
-        <div class="card-title">Scientific Data, Reports &amp; Animations <span class="card-tag">One-Click Export</span></div>
-        <div class="exp-grid">
-          <div class="exp-card"><div class="exp-ext">.CSV</div><div class="exp-desc">Tabular u, v, |V|, ω velocity grids</div></div>
-          <div class="exp-card"><div class="exp-ext">.HDF5</div><div class="exp-desc">Hierarchical scientific datasets</div></div>
-          <div class="exp-card"><div class="exp-ext">.NetCDF</div><div class="exp-desc">CF-compliant fluid arrays</div></div>
-          <div class="exp-card"><div class="exp-ext">.Parquet</div><div class="exp-desc">Fast columnar analytics storage</div></div>
-          <div class="exp-card"><div class="exp-ext">.PDF</div><div class="exp-desc">Full report with metrics &amp; plots</div></div>
-          <div class="exp-card"><div class="exp-ext">.MP4</div><div class="exp-desc">Animated quiver &amp; flow video</div></div>
-          <div class="exp-card"><div class="exp-ext">.PNG</div><div class="exp-desc">Publication-ready image sequence</div></div>
-          <div class="exp-card"><div class="exp-ext">.JSON</div><div class="exp-desc">Git SHA, seed, config &amp; input hash</div></div>
-        </div>
-        <div class="ctrl-row" style="background:#E6F6F0; color:#0B6B52;">
-          <span>Provenance Guarantee</span>
-          <span style="font-family:'IBM Plex Mono',monospace; font-size:13.5px;">git_commit · pkg_versions · rng_seed · sha256(Candle-flow-2.mp4)</span>
+      <div class="card" style="flex:1;padding:10px;border-radius:22px;">
+        <div class="vid-box" style="border-radius:14px;background:#EEF2F5;">
+          <img id="img-tour-export" src="footage/tour_export/0000.jpg" alt="Drishti Vision Export" style="object-fit:contain;background:#EEF2F5;">
         </div>
       </div>
     </div>
