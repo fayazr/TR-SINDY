@@ -15,9 +15,9 @@ from typing import Any, Optional
 import matplotlib
 
 matplotlib.use("Agg")
-from matplotlib.collections import LineCollection
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.collections import LineCollection
 
 from .. import analysis
 
