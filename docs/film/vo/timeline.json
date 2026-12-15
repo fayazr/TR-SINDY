@@ -1,0 +1,107 @@
+{
+ "lines": [
+  {
+   "i": 0,
+   "scene": "intro",
+   "start": 0.6,
+   "end": 6.819,
+   "text": "Welcome to Drishti Vision \u2014 a cross-platform scientific instrument for video-based fluid-flow analysis."
+  },
+  {
+   "i": 1,
+   "scene": "intro",
+   "start": 6.999,
+   "end": 16.424,
+   "text": "Built on Godot four and Python, it turns raw flow footage \u2014 like this rising candle plume \u2014 into velocity fields, governing equations, and neural surrogates."
+  },
+  {
+   "i": 2,
+   "scene": "flow",
+   "start": 16.844,
+   "end": 24.528,
+   "text": "Start on the Setup tab: load your video, set the region of interest and metre-per-pixel scale, and pick an optical-flow backend."
+  },
+  {
+   "i": 3,
+   "scene": "flow",
+   "start": 24.708,
+   "end": 36.324,
+   "text": "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT \u2014 with multi-scale pyramids, denoising, and forward-backward quality checks \u2014 every frame becomes a calibrated velocity field."
+  },
+  {
+   "i": 4,
+   "scene": "sindy",
+   "start": 36.744,
+   "end": 40.406,
+   "text": "Next, run Sparse Identification of Nonlinear Dynamics."
+  },
+  {
+   "i": 5,
+   "scene": "sindy",
+   "start": 40.586,
+   "end": 56.03,
+   "text": "Choose from six methods \u2014 Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control \u2014 to discover compact governing equations directly from the plume, complete with cross-validation and free-rollout stability tests."
+  },
+  {
+   "i": 6,
+   "scene": "viz",
+   "start": 56.45,
+   "end": 68.034,
+   "text": "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics."
+  },
+  {
+   "i": 7,
+   "scene": "ml",
+   "start": 68.454,
+   "end": 81.604,
+   "text": "Need a learned surrogate? The ML Models tab trains physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs \u2014 then runs live rollouts on the Inference tab."
+  },
+  {
+   "i": 8,
+   "scene": "export",
+   "start": 82.024,
+   "end": 93.044,
+   "text": "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations \u2014 each stamped with full provenance."
+  },
+  {
+   "i": 9,
+   "scene": "export",
+   "start": 93.224,
+   "end": 98.6,
+   "text": "Drishti Vision. From raw footage to governing physics \u2014 on Linux, Windows, and Android."
+  }
+ ],
+ "scenes": [
+  {
+   "id": "intro",
+   "start": 0.6,
+   "end": 16.844
+  },
+  {
+   "id": "flow",
+   "start": 16.844,
+   "end": 36.744
+  },
+  {
+   "id": "sindy",
+   "start": 36.744,
+   "end": 56.45
+  },
+  {
+   "id": "viz",
+   "start": 56.45,
+   "end": 68.454
+  },
+  {
+   "id": "ml",
+   "start": 68.454,
+   "end": 82.024
+  },
+  {
+   "id": "export",
+   "start": 82.024,
+   "end": 99.02
+  }
+ ],
+ "total": 99.02
+}

@@ -1,0 +1,49 @@
+{
+  "voice": "qwen3-northpole-narrator",
+  "engine": "qwen",
+  "tempo": 1.12,
+  "gap_line": 0.18,
+  "gap_scene": 0.42,
+  "scenes": [
+    {
+      "id": "intro",
+      "lines": [
+        "Welcome to Drishti Vision — a cross-platform scientific instrument for video-based fluid-flow analysis.",
+        "Built on Godot four and Python, it turns raw flow footage — like this rising candle plume — into velocity fields, governing equations, and neural surrogates."
+      ]
+    },
+    {
+      "id": "flow",
+      "lines": [
+        "Start on the Setup tab: load your video, set the region of interest and metre-per-pixel scale, and pick an optical-flow backend.",
+        "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT — with multi-scale pyramids, denoising, and forward-backward quality checks — every frame becomes a calibrated velocity field."
+      ]
+    },
+    {
+      "id": "sindy",
+      "lines": [
+        "Next, run Sparse Identification of Nonlinear Dynamics.",
+        "Choose from six methods — Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control — to discover compact governing equations directly from the plume, complete with cross-validation and free-rollout stability tests."
+      ]
+    },
+    {
+      "id": "viz",
+      "lines": [
+        "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics."
+      ]
+    },
+    {
+      "id": "ml",
+      "lines": [
+        "Need a learned surrogate? The ML Models tab trains physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs — then runs live rollouts on the Inference tab."
+      ]
+    },
+    {
+      "id": "export",
+      "lines": [
+        "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations — each stamped with full provenance.",
+        "Drishti Vision. From raw footage to governing physics — on Linux, Windows, and Android."
+      ]
+    }
+  ]
+}
