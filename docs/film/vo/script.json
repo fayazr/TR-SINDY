@@ -1,9 +1,9 @@
 {
-  "voice": "qwen3-northpole-narrator",
+  "voice": "qwen3-designed-female-british (vo/female_voice/ref_a0.wav)",
   "engine": "qwen",
-  "tempo": 1.12,
-  "gap_line": 0.18,
-  "gap_scene": 0.42,
+  "tempo": 1.0,
+  "gap_line": 0.24,
+  "gap_scene": 0.55,
   "scenes": [
     {
       "id": "intro",
@@ -45,5 +45,10 @@
         "Drishti Vision. From raw footage to governing physics — on Linux, Windows, and Android."
       ]
     }
-  ]
+  ],
+  "pronunciation": {
+    "Drishti": "Drish-tee",
+    "Gathi": "Gadhi",
+    "Bhavan": "Bhaavan"
+  }
 }

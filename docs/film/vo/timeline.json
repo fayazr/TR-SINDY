@@ -1,107 +1,107 @@
 {
+ "total": 110.997,
+ "scenes": [
+  {
+   "id": "intro",
+   "start": 0.6,
+   "end": 18.009
+  },
+  {
+   "id": "flow",
+   "start": 18.009,
+   "end": 41.215
+  },
+  {
+   "id": "sindy",
+   "start": 41.215,
+   "end": 64.266
+  },
+  {
+   "id": "viz",
+   "start": 64.266,
+   "end": 78.341
+  },
+  {
+   "id": "ml",
+   "start": 78.341,
+   "end": 92.929
+  },
+  {
+   "id": "export",
+   "start": 92.929,
+   "end": 110.997
+  }
+ ],
  "lines": [
   {
    "i": 0,
    "scene": "intro",
    "start": 0.6,
-   "end": 6.819,
+   "end": 8.152,
    "text": "Welcome to Drishti Vision \u2014 a cross-platform scientific instrument for video-based fluid-flow analysis."
   },
   {
    "i": 1,
    "scene": "intro",
-   "start": 6.999,
-   "end": 14.717,
+   "start": 8.392,
+   "end": 17.459,
    "text": "It turns raw flow footage \u2014 like this rising candle plume \u2014 into velocity fields, governing equations, and neural surrogates."
   },
   {
    "i": 2,
    "scene": "flow",
-   "start": 15.137,
-   "end": 22.821,
+   "start": 18.009,
+   "end": 26.99,
    "text": "Start on the Setup tab: load your video, set the region of interest and metre-per-pixel scale, and pick an optical-flow backend."
   },
   {
    "i": 3,
    "scene": "flow",
-   "start": 23.001,
-   "end": 34.617,
+   "start": 27.23,
+   "end": 40.665,
    "text": "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT \u2014 with multi-scale pyramids, denoising, and forward-backward quality checks \u2014 every frame becomes a calibrated velocity field."
   },
   {
    "i": 4,
    "scene": "sindy",
-   "start": 35.037,
-   "end": 38.699,
+   "start": 41.215,
+   "end": 45.428,
    "text": "Next, run Sparse Identification of Nonlinear Dynamics."
   },
   {
    "i": 5,
    "scene": "sindy",
-   "start": 38.879,
-   "end": 54.323,
+   "start": 45.668,
+   "end": 63.716,
    "text": "Choose from six methods \u2014 Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control \u2014 to discover compact governing equations directly from the plume, complete with cross-validation and free-rollout stability tests."
   },
   {
    "i": 6,
    "scene": "viz",
-   "start": 54.743,
-   "end": 66.327,
+   "start": 64.266,
+   "end": 77.791,
    "text": "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics."
   },
   {
    "i": 7,
    "scene": "ml",
-   "start": 66.747,
-   "end": 79.897,
+   "start": 78.341,
+   "end": 92.379,
    "text": "Need a learned surrogate? The ML Models tab trains physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs \u2014 then runs live rollouts on the Inference tab."
   },
   {
    "i": 8,
    "scene": "export",
-   "start": 80.317,
-   "end": 91.337,
+   "start": 92.929,
+   "end": 104.022,
    "text": "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations \u2014 each stamped with full provenance."
   },
   {
    "i": 9,
    "scene": "export",
-   "start": 91.517,
-   "end": 96.894,
+   "start": 104.262,
+   "end": 110.577,
    "text": "Drishti Vision. From raw footage to governing physics \u2014 on Linux, Windows, and Android."
   }
- ],
- "scenes": [
-  {
-   "id": "intro",
-   "start": 0.6,
-   "end": 15.137
-  },
-  {
-   "id": "flow",
-   "start": 15.137,
-   "end": 35.037
-  },
-  {
-   "id": "sindy",
-   "start": 35.037,
-   "end": 54.743
-  },
-  {
-   "id": "viz",
-   "start": 54.743,
-   "end": 66.747
-  },
-  {
-   "id": "ml",
-   "start": 66.747,
-   "end": 80.317
-  },
-  {
-   "id": "export",
-   "start": 80.317,
-   "end": 97.314
-  }
- ],
- "total": 97.314
+ ]
 }
