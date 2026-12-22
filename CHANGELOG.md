@@ -5,6 +5,19 @@ All notable changes to Turbulence Realm — SINDy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.4] - 2026-12-22
+
+### Fixed
+- **Android: "cannot connect to analysis backend".** The app gave up after
+  about 9 seconds, while the embedded Python (numpy, SciPy, scikit-learn,
+  pandas, matplotlib, OpenCV) can take longer to start on a phone, above all
+  on the first launch when the libraries are unpacked. It now waits up to two
+  minutes, and reports the backend's own error at once if it fails to start.
+- **Android: SINDy was unavailable.** Chaquopy's pip resolved pysindy to
+  1.4.2, which imports cvxpy (no Android build), so every SINDy method failed
+  on the phone. The APK now vendors pure-Python pysindy 1.7.5, and the fit call
+  works with both pysindy 1.x and 2.x.
+
 ## [3.0.3] - 2026-12-22
 
 ### Fixed

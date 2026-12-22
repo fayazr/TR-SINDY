@@ -58,6 +58,36 @@ rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' \
   "$ROOT/src/tr_sindy_app/" \
   "$ROOT/godot/android/build/src/main/python/tr_sindy_app/"
 
+# pysindy: Chaquopy's pip resolves "pysindy" to 1.4.2, which imports cvxpy
+# (no Android build), so SINDy never loaded on the phone. Vendor the pure-Python
+# 1.7.5 instead (cvxpy optional; its scs/cmake metadata deps are not imported),
+# and drop its pkg_resources version lookup (setuptools is not bundled).
+PYSINDY_VERSION="1.7.5"
+echo "==> Vendoring pysindy $PYSINDY_VERSION into the APK's Python path..."
+VEND="$TMPDIR/pysindy_vendor"
+rm -rf "$VEND" && mkdir -p "$VEND"
+uvx -q pip download -q --no-deps "pysindy==$PYSINDY_VERSION" -d "$VEND"
+"$TR_CHAQUO_PYTHON" - "$VEND" "$ROOT/godot/android/build/src/main/python" "$PYSINDY_VERSION" << 'PY'
+import glob, os, re, shutil, sys, zipfile
+vend, dest, ver = sys.argv[1:4]
+whl = glob.glob(os.path.join(vend, "pysindy-*.whl"))[0]
+zipfile.ZipFile(whl).extractall(vend)
+target = os.path.join(dest, "pysindy")
+shutil.rmtree(target, ignore_errors=True)
+shutil.copytree(os.path.join(vend, "pysindy"), target, ignore=shutil.ignore_patterns("__pycache__"))
+init = os.path.join(target, "__init__.py")
+src = open(init, encoding="utf-8").read()
+new = re.sub(
+    r"from pkg_resources import DistributionNotFound\nfrom pkg_resources import get_distribution\n\n"
+    r"try:\n    __version__ = get_distribution\(__name__\)\.version\nexcept DistributionNotFound:\n    pass\n",
+    f'__version__ = "{ver}"  # vendored for Android: no pkg_resources\n',
+    src,
+)
+assert new != src, "pysindy __init__ layout changed; update the vendoring patch"
+open(init, "w", encoding="utf-8").write(new)
+print("vendored", target)
+PY
+
 printf '4.7.2.stable' > "$ROOT/godot/android/.build_version"
 touch "$ROOT/godot/android/build/.gdignore"
 

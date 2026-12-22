@@ -348,7 +348,7 @@ def fit_sindy(
 
     if progress_cb:
         progress_cb(0, 1, "fit")
-    model.fit(X_fit, t=dt, x_dot=Xdot_fit, feature_names=feature_names)
+    _sindy_fit(model, X_fit, dt, Xdot_fit, feature_names)
     if progress_cb:
         progress_cb(1, 1, "fit")
     return {
@@ -365,6 +365,20 @@ def fit_sindy(
         "weak_projected": weak_projected,
     }
 
+
+
+def _sindy_fit(model, X, dt, Xdot, feature_names=None):
+    """Fit across pysindy versions: 2.x takes feature_names in fit(), while
+    1.x (the version the Android build can use) takes it on the model."""
+    import inspect
+
+    if "feature_names" in inspect.signature(model.fit).parameters:
+        model.fit(X, t=dt, x_dot=Xdot, feature_names=feature_names)
+    else:
+        if feature_names is not None:
+            model.feature_names = list(feature_names)
+        model.fit(X, t=dt, x_dot=Xdot)
+    return model
 
 def _weak_project(X, Xdot, rows_per_frame, temporal_freq):
     """Weak-form projection for Weak SINDy.

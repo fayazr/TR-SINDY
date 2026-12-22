@@ -12,6 +12,8 @@ signal backend_error(message: String)
 signal event_received(event: Dictionary)
 
 const DEFAULT_TCP_PORT := 18765
+const TCP_RETRY_S := 0.5
+const TCP_WAIT_S := 120.0
 
 var is_connected_ok := false
 var server_info: Dictionary = {}
@@ -244,15 +246,31 @@ func _poll_tcp(delta: float) -> void:
 	elif st == StreamPeerTCP.STATUS_ERROR or st == StreamPeerTCP.STATUS_NONE:
 		if not is_connected_ok:
 			_tcp_retry_timer += delta
-			if _tcp_retry_timer >= 0.35:
+			if _tcp_retry_timer >= TCP_RETRY_S:
 				_tcp_retry_timer = 0.0
 				_tcp_retries += 1
-				if _tcp_retries <= 25:
-					_tcp.connect_to_host(_tcp_host, _tcp_port)
-				else:
-					last_error = "Could not connect to analysis backend at %s:%d" % [_tcp_host, _tcp_port]
+				# On Android the embedded Python starts inside the app: the first
+				# launch unpacks the libraries, so allow up to TCP_WAIT_S, but stop
+				# at once if the plugin reports that the backend crashed.
+				var crash := _android_backend_error()
+				if crash != "":
+					last_error = "The analysis backend failed to start: %s" % crash
 					backend_error.emit(last_error)
 					_tcp = null
+				elif float(_tcp_retries) * TCP_RETRY_S <= TCP_WAIT_S:
+					_tcp.connect_to_host(_tcp_host, _tcp_port)
+				else:
+					last_error = "Could not connect to analysis backend at %s:%d after %d s" % [_tcp_host, _tcp_port, int(TCP_WAIT_S)]
+					backend_error.emit(last_error)
+					_tcp = null
+
+
+func _android_backend_error() -> String:
+	if OS.has_feature("android") and Engine.has_singleton("TRPython"):
+		var plug: Object = Engine.get_singleton("TRPython")
+		if plug.has_method("backend_error"):
+			return str(plug.call("backend_error"))
+	return ""
 
 
 func _dispatch_line(line: String) -> void:
