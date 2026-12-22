@@ -567,3 +567,189 @@ def render_tracers(
             "mode": 2,
         },
     }
+
+
+# ---------------------------------------------------------------------
+#  Uncertainty quantification & out-of-distribution plots
+# ---------------------------------------------------------------------
+def _shade_split(ax: plt.Axes, rel: dict[str, Any]) -> None:
+    """Grey background over the held-out test frames, with a label."""
+    test = rel.get("test_frames") or []
+    if test:
+        x0 = test[0] + 0.5  # frames are plotted 1-based
+        x1 = test[-1] + 1.5
+        ax.axvspan(x0, x1, color="#EEF1F4", zorder=0, lw=0)
+        ax.text(x0 + 0.3, 0.97, "held-out test frames", transform=ax.get_xaxis_transform(),
+                fontsize=7.5, color=TEXT_3, va="top")
+
+
+def render_uq_timeline(out_path: str, rel: dict[str, Any]) -> dict[str, Any]:
+    """Per-frame prediction error against the calibrated 95 % band, and coverage."""
+    apply_daylight_style()
+    pf = rel["per_frame"]
+    fr = np.asarray(pf["frame"])[1:]
+    rmse = np.asarray(pf["rmse"])[1:]
+    band = np.asarray(pf["band"])[1:]
+    cov = np.asarray(pf["coverage"])[1:] * 100.0
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(8.2, 4.6), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+    for ax in (a1, a2):
+        _shade_split(ax, rel)
+        _clean_axes(ax)
+        ax.grid(True, axis="y")
+    a1.fill_between(fr, 0, band, color=ACCENT_BLUE, alpha=0.18, lw=0, label="95% band radius (mean)")
+    a1.plot(fr, band, color=ACCENT_BLUE, lw=1.2)
+    a1.plot(fr, rmse, color=INK, lw=1.5, label="prediction RMSE (ensemble mean)")
+    calib = [f + 1 for f in rel.get("calib_frames", [])]
+    if calib:
+        a1.plot(calib, np.interp(calib, fr, rmse), "o", ms=3.5, color=ACCENT_BLUE, label="calibration frames")
+    a1.set_ylabel("m/s")
+    a1.set_title("1-step prediction error and calibrated 95% uncertainty band", loc="left")
+    a1.legend(loc="lower left", fontsize=7.5, ncol=3)
+    a1.set_ylim(bottom=0)
+    a2.bar(fr, cov, color=ACCENT_BLUE, alpha=0.55, width=0.8)
+    a2.axhline(95, color=ACCENT_ORANGE, lw=1.1, ls="--")
+    tc = rel.get("coverage", {}).get("test")
+    note = f"target 95% · test {tc * 100:.0f}%" if tc is not None else "target 95%"
+    a2.text(fr[0], 97, note, fontsize=7.5, color=ACCENT_ORANGE, va="bottom")
+    a2.set_ylim(min(70.0, float(cov.min()) - 5.0), 102)
+    a2.set_ylabel("coverage %")
+    a2.set_xlabel("frame")
+    fig.tight_layout()
+    _save_fig(fig, out_path)
+    return {"png": out_path}
+
+
+def render_uq_coefficients(out_path: str, rel: dict[str, Any], top: int = 14) -> dict[str, Any]:
+    """Inclusion probability and 95 % interval of the strongest SINDy terms."""
+    apply_daylight_style()
+    rows = list(rel.get("coefficients", []))[:top]
+    if not rows:
+        fig, ax = plt.subplots(figsize=(8.2, 2.0))
+        ax.text(0.5, 0.5, "No active terms in the ensemble", ha="center", va="center", color=TEXT_3)
+        ax.axis("off")
+        _save_fig(fig, out_path)
+        return {"png": out_path}
+    rows = rows[::-1]
+    labels = [f"{r['equation']}: {r['term']}" for r in rows]
+    y = np.arange(len(rows))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(8.2, 0.32 * len(rows) + 1.3), sharey=True,
+                                 gridspec_kw={"width_ratios": [1, 2]})
+    incl = np.array([r["inclusion"] for r in rows]) * 100
+    a1.barh(y, incl, color=[ACCENT_BLUE if v >= 80 else "#9DB5E6" for v in incl], height=0.65)
+    a1.axvline(80, color=TEXT_3, lw=0.8, ls=":")
+    a1.set_xlim(0, 100)
+    a1.set_yticks(y)
+    a1.set_yticklabels(labels, fontsize=7.5)
+    a1.set_xlabel("kept by % of members")
+    a1.set_title("Term inclusion", loc="left")
+    mean = np.array([r["mean"] for r in rows])
+    lo = np.array([r["ci_low"] for r in rows])
+    hi = np.array([r["ci_high"] for r in rows])
+    colors = [INK if r["sign_stable"] else ACCENT_ORANGE for r in rows]
+    for yi, m, l, h, c in zip(y, mean, lo, hi, colors):
+        a2.plot([l, h], [yi, yi], color=c, lw=2.2, alpha=0.55, solid_capstyle="round")
+        a2.plot([m], [yi], "o", color=c, ms=4)
+    a2.axvline(0, color=BORDER, lw=1)
+    lim = float(np.max(np.abs(np.concatenate([lo, hi])))) or 1.0
+    a2.set_xscale("symlog", linthresh=max(lim * 1e-3, 1e-9))
+    a2.set_xlabel("coefficient · 95% interval (orange = sign not stable)")
+    a2.set_title("Coefficient uncertainty", loc="left")
+    for ax in (a1, a2):
+        _clean_axes(ax)
+        ax.grid(True, axis="x")
+    fig.tight_layout()
+    _save_fig(fig, out_path)
+    return {"png": out_path}
+
+
+def render_ood_timeline(out_path: str, rel: dict[str, Any]) -> dict[str, Any]:
+    """Share of unfamiliar pixels per frame against the expected and flag levels."""
+    apply_daylight_style()
+    pf = rel["per_frame"]
+    ood = rel["ood"]
+    fr = np.asarray(pf["frame"])
+    rate = np.asarray(pf["ood_rate"]) * 100
+    oor = np.asarray(pf["out_of_range_rate"]) * 100
+    fig, ax = plt.subplots(figsize=(8.2, 3.0))
+    _shade_split(ax, rel)
+    ax.plot(fr, rate, color=INK, lw=1.5, label="pixels beyond the 99th-percentile distance")
+    ax.plot(fr, oor, color=TEXT_3, lw=1.0, ls="-.", label="pixels outside the training range")
+    ax.axhline(ood["expected_rate"] * 100, color=ACCENT_BLUE, lw=1, ls="--", label="expected (1%)")
+    ax.axhline(ood["flag_rate"] * 100, color=ACCENT_ORANGE, lw=1.1, ls="--", label="flag level (5%)")
+    flagged = ood.get("flagged_frames", [])
+    if flagged:
+        ax.plot(flagged, rate[np.asarray(flagged) - 1], "o", color=ACCENT_ORANGE, ms=5, label="flagged frame")
+    ax.set_ylim(0, max(float(rate.max()), float(oor.max()), ood["flag_rate"] * 100) * 1.25)
+    ax.set_xlabel("frame")
+    ax.set_ylabel("% of pixels")
+    ax.set_title("Out-of-distribution check · features compared with the training frames", loc="left")
+    ax.legend(fontsize=7.5, loc="upper left", ncol=2)
+    _clean_axes(ax)
+    ax.grid(True, axis="y")
+    fig.tight_layout()
+    _save_fig(fig, out_path)
+    return {"png": out_path}
+
+
+def render_reliability_maps(out_path: str, rel: dict[str, Any], mpp: float) -> dict[str, Any]:
+    """Error, 95 % band and OOD distance for one frame, side by side."""
+    apply_daylight_style()
+    maps = rel["maps"]
+    f = int(rel["map_frame"]) + 1
+    err, band, dist = maps["error"], maps["band"], maps["distance"]
+    h, w = err.shape
+    ext = _extent(h, w, mpp)
+    vmax = float(np.nanpercentile(np.concatenate([err.ravel(), band.ravel()]), 99.5)) or 1e-9
+    fig, axes = plt.subplots(1, 3, figsize=(8.8, 3.2))
+    panels = [
+        (err, "Prediction error |e|", "inferno", 0, vmax, "m/s"),
+        (band, "95% band radius", "inferno", 0, vmax, "m/s"),
+        (dist, "OOD distance", "viridis", 0, max(float(np.nanpercentile(dist, 99.5)), rel["ood"]["threshold"] * 1.2), "Mahalanobis"),
+    ]
+    for ax, (fld, title, cm, lo, hi, unit) in zip(axes, panels):
+        im = ax.imshow(fld, cmap=cm, vmin=lo, vmax=hi, extent=ext, origin="upper")
+        ax.set_title(title, fontsize=9.5, loc="left")
+        ax.set_xticks([])
+        ax.set_yticks([])
+        _clean_axes(ax)
+        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03)
+        cb.outline.set_edgecolor(BORDER)
+        cb.ax.tick_params(labelsize=7.5, colors=TEXT_3)
+        cb.set_label(unit, fontsize=7.5, color=TEXT_3)
+    thr = rel["ood"]["threshold"]
+    if np.nanmax(dist) > thr:
+        yy = np.linspace(ext[3], ext[2], h)
+        xx = np.linspace(ext[0], ext[1], w)
+        axes[2].contour(xx, yy, dist, levels=[thr], colors=[ACCENT_ORANGE], linewidths=0.9)
+    fig.suptitle(f"Frame {f} · orange contour = OOD threshold", fontsize=9, color=TEXT_2, x=0.01, ha="left")
+    fig.tight_layout()
+    _save_fig(fig, out_path)
+    return {"png": out_path}
+
+
+def render_input_shift(out_path: str, train: dict[str, Any], shift: dict[str, Any], model_name: str) -> dict[str, Any]:
+    """Training vs inference |V| distribution and the map of out-of-range pixels."""
+    apply_daylight_style()
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(8.2, 3.0), gridspec_kw={"width_ratios": [3, 2]})
+    edges = np.asarray(train["mag_edges"])
+    centers = 0.5 * (edges[1:] + edges[:-1])
+    a1.fill_between(centers, 0, train["mag_hist"], color=ACCENT_BLUE, alpha=0.25, lw=0, label="training |V|")
+    mag = np.asarray(shift["input_mag"]).ravel()
+    top = max(float(edges[-1]), float(np.percentile(mag, 99.9)))
+    hist_in, e2 = np.histogram(mag, bins=np.linspace(0, top, 41), density=True)
+    a1.plot(0.5 * (e2[1:] + e2[:-1]), hist_in, color=INK if not shift["is_ood"] else ACCENT_ORANGE, lw=1.5, label="this input |V|")
+    a1.set_xlabel("|V| (m/s)")
+    a1.set_ylabel("density")
+    a1.set_title(f"{model_name}: input vs training", loc="left")
+    a1.legend(fontsize=7.5)
+    _clean_axes(a1)
+    a1.grid(True, axis="y")
+    mask = np.asarray(shift["outside_mask"], dtype=float)
+    a2.imshow(mask, cmap="Oranges", vmin=0, vmax=1.4, origin="upper")
+    a2.set_title(f"outside training range: {shift['outside_rate'] * 100:.1f}%", fontsize=9.5, loc="left")
+    a2.set_xticks([])
+    a2.set_yticks([])
+    _clean_axes(a2)
+    fig.tight_layout()
+    _save_fig(fig, out_path)
+    return {"png": out_path}

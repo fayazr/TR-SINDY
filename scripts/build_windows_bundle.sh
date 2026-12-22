@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${TR_VERSION:-3.0.0}"
+VERSION="${TR_VERSION:-3.0.3}"
 PY_WIN_VER="${TR_PY_WIN_VER:-3.12.9}"
 WINDIR="$ROOT/build/windows"
 CACHE="$ROOT/build/.cache"
@@ -60,6 +60,9 @@ rm -rf "$WINDIR/backend/tr_sindy_app"
 mkdir -p "$WINDIR/backend"
 rsync -a --exclude='__pycache__' --exclude='*.pyc' \
   "$ROOT/src/tr_sindy_app/" "$WINDIR/backend/tr_sindy_app/"
+
+echo "==> Adding drishti-cli.cmd command-line launcher..."
+printf '@echo off\r\nsetlocal\r\nset PYTHONNOUSERSITE=1\r\n"%%~dp0python\\python.exe" -m tr_sindy_app.cli %%*\r\nexit /b %%ERRORLEVEL%%\r\n' > "$WINDIR/drishti-cli.cmd"
 
 echo "==> Creating portable zip archive..."
 rm -f "$OUT_ZIP"

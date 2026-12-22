@@ -8,41 +8,50 @@
     {
       "id": "intro",
       "lines": [
-        "Welcome to Drishti Vision — a cross-platform scientific instrument for video-based fluid-flow analysis.",
-        "It turns raw flow footage — like this rising candle plume — into velocity fields, governing equations, and neural surrogates."
+        "Welcome to Drishti Vision, a cross-platform scientific instrument for video-based fluid-flow analysis.",
+        "It turns raw flow footage, like this rising candle plume, into velocity fields, governing equations, and neural surrogates."
       ]
     },
     {
       "id": "flow",
       "lines": [
-        "Start on the Setup tab: load your video, set the region of interest and metre-per-pixel scale, and pick an optical-flow backend.",
-        "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT — with multi-scale pyramids, denoising, and forward-backward quality checks — every frame becomes a calibrated velocity field."
+        "Start on the Setup tab: load your video and draw the region of interest around the whole plume. To calibrate, drag a line across the candle and type in its real diameter, so every pixel has a size in metres.",
+        "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT, with multi-scale pyramids, denoising, and forward-backward quality checks, every frame becomes a calibrated velocity field."
       ]
     },
     {
       "id": "sindy",
       "lines": [
         "Next, run Sparse Identification of Nonlinear Dynamics.",
-        "Choose from six methods — Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control — to discover compact governing equations directly from the plume, complete with cross-validation and free-rollout stability tests."
+        "Choose from six methods: Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control. Each one discovers compact governing equations directly from the plume, with cross-validation and free-rollout stability tests."
       ]
     },
     {
       "id": "viz",
       "lines": [
-        "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics."
+        "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics.",
+        "The Reliability tab then trains an ensemble of SINDy models, giving ninety-five percent bands on every prediction and coefficient, and flags frames that fall outside the training data."
       ]
     },
     {
       "id": "ml",
       "lines": [
-        "Need a learned surrogate? The ML Models tab trains physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs — then runs live rollouts on the Inference tab."
+        "Need a learned surrogate? The ML Models tab offers physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs.",
+        "Here we train a Navier-Stokes PINN on the measured plume. It fits the velocity field, while the physics loss keeps it consistent with incompressible flow."
+      ]
+    },
+    {
+      "id": "infer",
+      "lines": [
+        "On the Inference tab, attach the model you just trained and run it on the clip. Play the rollout to step the surrogate through every frame.",
+        "Each model remembers its training data, so inference warns you when new footage is out of distribution."
       ]
     },
     {
       "id": "export",
       "lines": [
-        "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations — each stamped with full provenance.",
-        "Drishti Vision. From raw footage to governing physics — on Linux, Windows, and Android."
+        "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations, each stamped with full provenance.",
+        "Drishti Vision. From raw footage to governing physics, on Linux, Windows, and Android."
       ]
     }
   ],

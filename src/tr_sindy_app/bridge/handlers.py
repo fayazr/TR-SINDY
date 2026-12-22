@@ -12,7 +12,17 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
-from .. import __version__, analysis, export, ml_models, optical_flow, project, quality, sindy_core
+from .. import (
+    __version__,
+    analysis,
+    export,
+    ml_models,
+    optical_flow,
+    project,
+    quality,
+    reliability,
+    sindy_core,
+)
 from . import plots
 
 DEFAULT_SETTINGS = {
@@ -233,6 +243,8 @@ class SindySession:
         self.last_ml_model: Any = None
         self.last_ml_key: Optional[str] = None
         self.last_ml_grid_shape: Optional[list[int]] = None
+        self.last_ml_train_stats: Optional[dict[str, Any]] = None
+        self.last_reliability: Optional[dict[str, Any]] = None
         self.loaded_ml_model: Any = None
         self.loaded_ml_info: dict[str, Any] = {}
         self.last_inference_field: Optional[dict[str, Any]] = None
@@ -402,6 +414,7 @@ class SindySession:
         self.Xdot_data = None
         self.pred = None
         self.last_errors = None
+        self.last_reliability = None
         self.video_info = {
             "path": path,
             "filename": os.path.basename(path),
@@ -549,6 +562,7 @@ class SindySession:
             self.Xdot_data = None
             self.pred = None
             self.last_errors = None
+            self.last_reliability = None
 
             # Compute per-frame mean & max speed in O(H*W) memory (avoid full-stack copy)
             u, v, _ = self._open_mmaps()
@@ -724,12 +738,15 @@ class SindySession:
             per_frame = max(1, limit // max(n, 1))
             xs, xds = [], []
             nrow = h * w
+            # One pixel sample shared by every frame, so rows stay aligned in
+            # time (frame-major, same pixel order): Weak SINDy's temporal test
+            # functions need each pixel's history.
+            sel = rng.choice(nrow, size=per_frame, replace=False) if nrow > per_frame else None
             for f in range(n):
                 if self._cancel_event.is_set():
                     raise RuntimeError("SINDy cancelled.")
                 Xf, Xdf = self._frame_features(u, v, f, dt, dx=dx, dy=dx)
-                if nrow > per_frame:
-                    sel = rng.choice(nrow, size=per_frame, replace=False)
+                if sel is not None:
                     xs.append(Xf[sel])
                     xds.append(Xdf[sel])
                 else:
@@ -752,6 +769,7 @@ class SindySession:
         self.X_data = X
         self.Xdot_data = Xdot
         self.feature_names = names
+        self.sindy_rows_per_frame = int(X.shape[0] // max(n, 1))
         return self.X_data, self.Xdot_data, self.feature_names, dt
 
     def rpc_run_sindy(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -782,7 +800,10 @@ class SindySession:
                     }
                 )
 
-            res = sindy_core.fit_sindy(X, Xdot, dt, cfg, feature_names=names, progress_cb=_prog)
+            res = sindy_core.fit_sindy(
+                X, Xdot, dt, cfg, feature_names=names, progress_cb=_prog,
+                rows_per_frame=getattr(self, "sindy_rows_per_frame", None),
+            )
             model = res["model"]
             eqs = [str(e) for e in model.equations()]
             try:
@@ -796,6 +817,7 @@ class SindySession:
             self.sindy_result = res
             self.sindy_model = model
             self.pred = None
+            self.last_reliability = None
 
             self.history.log("sindy_fit", self.sindy_cfg, notes=f"{n_terms} active terms")
             return {
@@ -945,7 +967,10 @@ class SindySession:
                     batch_size=base_cfg.batch_size,
                 )
                 try:
-                    fit = sindy_core.fit_sindy(X, Xdot, dt, cfg_i, feature_names=names)
+                    fit = sindy_core.fit_sindy(
+                        X, Xdot, dt, cfg_i, feature_names=names,
+                        rows_per_frame=getattr(self, "sindy_rows_per_frame", None),
+                    )
                     model = fit["model"]
                     coefs = np.asarray(model.coefficients())
                     n_terms = int(np.count_nonzero(np.abs(coefs) > 1e-12))
@@ -1231,6 +1256,68 @@ class SindySession:
             return dict(self.last_errors)
 
         return self._run_job("prediction", _work, as_async)
+
+    # ------------------------------------------------------------------
+    #  Uncertainty quantification & out-of-distribution checks
+    # ------------------------------------------------------------------
+    def rpc_run_reliability(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Ensemble-SINDy UQ with conformal calibration plus feature OOD.
+
+        Params: ``n_models`` (8), ``train_fraction`` (0.7), ``pixels_per_frame``
+        (2500), ``map_frame`` (default: the most unfamiliar test frame),
+        ``flip`` (False), ``async``.
+        """
+        if not self.mmap_paths:
+            raise RuntimeError("Run optical flow first.")
+        as_async = bool(params.get("async", False))
+        cfg = self._make_sindy_cfg(params.get("config", {}))
+        mf = params.get("map_frame")
+
+        def _work() -> dict[str, Any]:
+            u, v, _ = self._open_mmaps()
+            dt = 1.0 / float(self.of_result.get("FPS", 30.0))
+
+            def _prog(frac: float, stage: str) -> None:
+                self._send_event(
+                    {"event": "progress", "job": "reliability", "current": int(frac * 100),
+                     "total": 100, "fraction": frac, "stage": stage}
+                )
+
+            rel = reliability.sindy_reliability(
+                u,
+                v,
+                dt,
+                float(self.meters_per_pixel),
+                cfg,
+                self._frame_features,
+                n_models=int(params.get("n_models", 8)),
+                train_fraction=float(params.get("train_fraction", 0.7)),
+                pixels_per_frame=int(params.get("pixels_per_frame", 2500)),
+                flip=bool(params.get("flip", False)),
+                map_frame=(int(mf) - 1) if mf is not None else None,
+                progress=_prog,
+                cancelled=self._cancel_event.is_set,
+            )
+            pngs = {
+                "timeline_png": plots.render_uq_timeline(self._next_png("uq_timeline"), rel)["png"],
+                "coefficients_png": plots.render_uq_coefficients(self._next_png("uq_coefficients"), rel)["png"],
+                "ood_png": plots.render_ood_timeline(self._next_png("ood_timeline"), rel)["png"],
+                "maps_png": plots.render_reliability_maps(
+                    self._next_png("uq_maps"), rel, float(self.meters_per_pixel)
+                )["png"],
+            }
+            out = {k: val for k, val in rel.items() if k != "maps"}
+            out.update(pngs)
+            out["map_frame"] = int(rel["map_frame"]) + 1
+            self.last_reliability = out
+            self.history.log(
+                "reliability",
+                {"n_models": out["n_models"], "train_fraction": params.get("train_fraction", 0.7)},
+                notes=out["summary"],
+            )
+            return out
+
+        return self._run_job("reliability", _work, as_async)
 
     # ------------------------------------------------------------------
     #  Visualization & Physics Analysis
@@ -2029,6 +2116,9 @@ class SindySession:
             self.last_ml_model = model_obj
             self.last_ml_key = model_key
             self.last_ml_grid_shape = [int(hg), int(wg)]
+            self.last_ml_train_stats = reliability.flow_input_stats(
+                u_g, v_g, float(self.meters_per_pixel), float(self.of_result.get("FPS", 30.0))
+            )
             return {
                 "model_key": model_key,
                 "metrics": {"rmse": rmse, "final_loss": losses[-1] if losses else 0.0, **extra_metrics},
@@ -2048,6 +2138,8 @@ class SindySession:
             "model_key": self.last_ml_key,
             "grid_shape": self.last_ml_grid_shape,
             "meters_per_pixel": float(self.meters_per_pixel),
+            "fps": float(self.of_result.get("FPS", 30.0)) if self.of_result else None,
+            "train_stats": self.last_ml_train_stats,
         }
         written = ml_models.export_model(self.last_ml_model, path, formats=formats, metadata=meta)
         return {"written": written}
@@ -2074,7 +2166,11 @@ class SindySession:
             "model_class": cls_name,
             "model_key": mkey,
             "config": ml_models._model_config(self.last_ml_model),
-            "metadata": {"model_key": mkey, "grid_shape": self.last_ml_grid_shape},
+            "metadata": {
+                "model_key": mkey,
+                "grid_shape": self.last_ml_grid_shape,
+                "train_stats": self.last_ml_train_stats,
+            },
             "grid_shape": self.last_ml_grid_shape,
             "requires_flow": mkey not in ("pinn", "gan"),
             "path": "",
@@ -2220,6 +2316,27 @@ class SindySession:
             else:
                 raise ValueError(f"Unsupported inference model key: {mkey!r}")
 
+            # Out-of-distribution check of the network's input field.
+            ood_res: Optional[dict[str, Any]] = None
+            train_stats = (info.get("metadata") or {}).get("train_stats")
+            if train_stats and has_flow and u_act is not None and mkey not in ("pinn", "gan"):
+                shift = reliability.input_shift(
+                    train_stats,
+                    u_act,
+                    v_act,
+                    float(self.meters_per_pixel),
+                    float(self.of_result.get("FPS", 30.0)),
+                )
+                ood_png = self._next_png(f"infer_ood_{mkey}")
+                plots.render_input_shift(ood_png, train_stats, shift, cls_name)
+                ood_res = {k: val for k, val in shift.items() if k not in ("outside_mask", "input_mag")}
+                ood_res["plot_png"] = ood_png
+            elif has_flow and mkey not in ("pinn", "gan"):
+                ood_res = {
+                    "is_ood": None,
+                    "verdict": "no training statistics in this checkpoint (exported before 3.0.2); retrain to enable the OOD check",
+                }
+
             pred_mag = np.hypot(pred_u, pred_v)
             mean_v = float(np.nanmean(pred_mag))
             max_v = float(np.nanmax(pred_mag))
@@ -2275,7 +2392,8 @@ class SindySession:
                 "mae": mae,
                 "plot_png": out_png,
                 "legend": legend,
-                "summary": summary,
+                "summary": summary + (f" · input {ood_res['verdict']}" if ood_res and ood_res.get("is_ood") is not None else ""),
+                "ood": ood_res,
             }
 
         return self._run_job("inference", _work, as_async)
@@ -2372,7 +2490,14 @@ class SindySession:
             "optical_flow": self.flow_cfg,
             "sindy": self.sindy_cfg,
         }
-        return export.build_metadata(proj, self.of_result or {}, self.sindy_result or {})
+        extra = None
+        if self.last_reliability:
+            extra = {
+                "reliability": {
+                    k: val for k, val in self.last_reliability.items() if not k.endswith("_png")
+                }
+            }
+        return export.build_metadata(proj, self.of_result or {}, self.sindy_result or {}, extra=extra)
 
     def rpc_export_data(self, params: dict[str, Any]) -> dict[str, Any]:
         kind = str(params.get("kind", "csv"))
@@ -2415,7 +2540,15 @@ class SindySession:
                 export.export_metadata(path, self._build_meta())
                 note = f"Exported JSON metadata to {path}"
             elif kind == "pdf":
-                export.export_pdf_report(path, u_mm, v_mm, pred, metadata=self._build_meta())
+                export.export_pdf_report(
+                    path,
+                    u_mm,
+                    v_mm,
+                    pred,
+                    metadata=self._build_meta(),
+                    reliability=self.last_reliability,
+                    has_prediction=self.pred is not None,
+                )
                 note = f"Exported PDF report to {path}"
             elif kind == "images":
                 ext = str(params.get("ext", "png"))
@@ -2519,6 +2652,7 @@ class SindySession:
         self.Xdot_data = None
         self.pred = None
         self.last_errors = None
+        self.last_reliability = None
         self.last_ml_model = None
         self.last_ml_key = None
         self.last_inference_field = None

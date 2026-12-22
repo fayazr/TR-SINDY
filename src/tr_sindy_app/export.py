@@ -58,7 +58,7 @@ def build_metadata(
         "sindy": project.get("sindy", {}),
     }
     meta = {
-        "app": "Turbulence Realm - SINDy",
+        "app": "Drishti Vision",
         "version": _v,
         "video_file": project.get("video_file"),
         "roi_box": list(project.get("roi_box", [])),
@@ -226,55 +226,109 @@ def export_pdf_report(
     pred: np.ndarray,
     metadata: Optional[dict] = None,
     analysis: Optional[dict] = None,
+    reliability: Optional[dict] = None,
+    has_prediction: bool = True,
 ) -> None:
+    """Multi-page PDF: summary with calibration, errors, vorticity, UQ and OOD."""
     from matplotlib.backends.backend_pdf import PdfPages
 
     from .analysis import error_metrics, per_frame_errors, vorticity
 
     n = u_mmap.shape[0]
-    errs = per_frame_errors(u_mmap, v_mmap, pred)
-    overall = error_metrics(np.asarray(u_mmap), np.asarray(v_mmap), pred[..., 0], pred[..., 1])
+    meta = metadata or {}
+    proj = meta.get("project", meta)
     with PdfPages(path) as pdf:
         # page 1: summary
         fig = plt.figure(figsize=(8.5, 11))
-        fig.suptitle("Turbulence Realm - SINDy Analysis Report", fontsize=16)
-        txt = "Overall error metrics\n"
-        for k, v in overall.items():
-            txt += f"  {k}: {v:.5g}\n"
-        if metadata:
-            txt += "\nMetadata\n"
-            for k in ("video_file", "meters_per_pixel", "optical_flow", "sindy"):
-                if k in metadata:
-                    txt += f"  {k}: {metadata[k]}\n"
+        fig.suptitle("Drishti Vision - Analysis Report", fontsize=16)
+        lines = []
+        mpp = proj.get("meters_per_pixel")
+        cpx, cm = proj.get("calibration_px"), proj.get("calibration_m")
+        lines.append("Calibration")
+        if cpx and cm:
+            lines.append(f"  reference line: {float(cpx):.1f} px = {float(cm):.4g} m")
+        if mpp:
+            lines.append(f"  scale: {float(mpp):.6g} m/px ({1.0 / float(mpp):.1f} px/m)")
+        if proj.get("roi_box"):
+            lines.append(f"  ROI (x1, y1, x2, y2): {list(proj.get('roi_box'))}")
+        if proj.get("video_file") or meta.get("video_file"):
+            lines.append(f"  video: {os.path.basename(str(proj.get('video_file') or meta.get('video_file')))}")
+        lines.append("")
+        if has_prediction:
+            overall = error_metrics(np.asarray(u_mmap), np.asarray(v_mmap), pred[..., 0], pred[..., 1])
+            lines.append("Prediction error (SINDy, m/s)")
+            for k, v in overall.items():
+                lines.append(f"  {k}: {v:.5g}")
+        else:
+            lines.append("Prediction: not run (fit SINDy and run Predict to add error metrics)")
+        if reliability:
+            cov = reliability.get("coverage", {})
+            ood = reliability.get("ood", {})
+            lines += ["", "Uncertainty & out-of-distribution"]
+            lines.append(f"  ensemble: {reliability.get('n_models')} models, 95% band calibrated (conformal)")
+            for k in ("fit", "calibration", "test"):
+                if cov.get(k) is not None:
+                    lines.append(f"  coverage ({k} frames): {cov[k] * 100:.1f}%")
+            lines.append(f"  robust terms (kept by >=80% of members): {reliability.get('n_robust_terms')}")
+            lines.append(f"  OOD flagged frames: {ood.get('flagged_frames') or 'none'}")
         if analysis:
-            txt += "\nAnalysis\n"
+            lines += ["", "Analysis"]
             for k, v in analysis.items():
-                txt += f"  {k}: {v}\n"
-        fig.text(0.08, 0.85, txt, family="monospace", fontsize=9)
+                lines.append(f"  {k}: {v}")
+        sindy = meta.get("sindy") or proj.get("sindy")
+        if isinstance(sindy, dict):
+            lines += ["", "SINDy settings"]
+            for k in ("method", "library", "degree", "optimizer", "threshold"):
+                if k in sindy:
+                    lines.append(f"  {k}: {sindy[k]}")
+        fig.text(0.08, 0.92, "\n".join(lines), family="monospace", fontsize=9, va="top")
         pdf.savefig(fig)
         plt.close(fig)
         # page 2: per-frame errors
-        fig, ax = plt.subplots(figsize=(8.5, 5))
-        ax.plot(errs["rmse"], label="RMSE")
-        ax.plot(errs["mae"], label="MAE")
-        ax.set_xlabel("frame")
-        ax.set_ylabel("error")
-        ax.legend()
-        ax.set_title("Per-frame errors")
-        pdf.savefig(fig)
-        plt.close(fig)
+        if has_prediction:
+            errs = per_frame_errors(u_mmap, v_mmap, pred)
+            fig, ax = plt.subplots(figsize=(8.5, 5))
+            ax.plot(np.arange(1, n + 1), errs["rmse"], label="RMSE")
+            ax.plot(np.arange(1, n + 1), errs["mae"], label="MAE")
+            ax.set_xlabel("frame")
+            ax.set_ylabel("error (m/s)")
+            ax.legend()
+            ax.set_title("Per-frame prediction errors")
+            pdf.savefig(fig)
+            plt.close(fig)
         # page 3: vorticity of middle frame
         mid = n // 2
-        w = vorticity(np.asarray(u_mmap[mid]), np.asarray(v_mmap[mid]))
+        dx = float(mpp) if mpp else 1.0
+        w = vorticity(np.asarray(u_mmap[mid]), np.asarray(v_mmap[mid]), dx=dx, dy=dx)
         fig, ax = plt.subplots(figsize=(8.5, 6))
-        im = ax.imshow(w, cmap="RdBu_r")
+        lim = float(np.nanpercentile(np.abs(w), 99)) or 1.0
+        im = ax.imshow(w, cmap="RdBu_r", vmin=-lim, vmax=lim)
         ax.set_title(f"Vorticity (frame {mid + 1})")
-        fig.colorbar(im, ax=ax)
+        fig.colorbar(im, ax=ax, label="1/s")
         pdf.savefig(fig)
         plt.close(fig)
+        # pages 4+: reliability plots rendered by the bridge
+        if reliability:
+            for key, title in (
+                ("timeline_png", "Uncertainty: error vs calibrated 95% band"),
+                ("coefficients_png", "Uncertainty: SINDy coefficients"),
+                ("ood_png", "Out-of-distribution check"),
+                ("maps_png", "Uncertainty and OOD maps"),
+            ):
+                png = reliability.get(key)
+                if not png or not os.path.exists(png):
+                    continue
+                img = plt.imread(png)
+                fig = plt.figure(figsize=(8.5, 11))
+                fig.suptitle(title, fontsize=13)
+                ax = fig.add_axes([0.05, 0.1, 0.9, 0.8])
+                ax.imshow(img)
+                ax.axis("off")
+                pdf.savefig(fig)
+                plt.close(fig)
         d = pdf.infodict()
-        d["Title"] = "TR-SINDy Analysis Report"
-        d["Producer"] = "Turbulence Realm - SINDy"
+        d["Title"] = "Drishti Vision Analysis Report"
+        d["Producer"] = "Drishti Vision (Turbulence Realm)"
 
 
 # ---------------------------------------------------------------------

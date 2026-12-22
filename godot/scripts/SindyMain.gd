@@ -9,8 +9,10 @@ extends Control
 ## - Adaptive desktop & mobile/Android layout (auto on narrow viewports or TR_MOBILE=1)
 ## - Dev capture hooks: TR_SHOT, TR_SHOT_FRAMES, TR_PAGE, TR_DEMO, TR_MOBILE
 
-const PAGES := ["setup", "visualize", "ml", "inference", "export"]
-const PAGE_LABELS := ["Setup", "Visualization", "ML Models", "Inference", "Export"]
+const PAGES := ["setup", "visualize", "reliability", "ml", "inference", "export"]
+const PAGE_LABELS := ["Setup", "Visualization", "Reliability", "ML Models", "Inference", "Export"]
+## Phone-width labels: six full labels need ~560 px and would widen the layout past the screen.
+const PAGE_LABELS_SHORT := ["Setup", "Viz", "UQ", "ML", "Infer", "Export"]
 
 var _backend: Backend
 var _splash: Splash
@@ -34,6 +36,7 @@ var _run_all_btn: Button
 var _page_host: Control
 var _setup_page: SetupPage
 var _viz_page: VisualizePage
+var _rel_page: ReliabilityPage
 var _ml_page: MlPage
 var _infer_page: InferencePage
 var _export_page: ExportPage
@@ -257,10 +260,11 @@ func _build_shell() -> void:
 
 	_setup_page = SetupPage.new()
 	_viz_page = VisualizePage.new()
+	_rel_page = ReliabilityPage.new()
 	_ml_page = MlPage.new()
 	_infer_page = InferencePage.new()
 	_export_page = ExportPage.new()
-	for pg in [_setup_page, _viz_page, _ml_page, _infer_page, _export_page]:
+	for pg in [_setup_page, _viz_page, _rel_page, _ml_page, _infer_page, _export_page]:
 		_page_host.add_child(pg)
 
 	_connect_pages()
@@ -359,9 +363,7 @@ func _build_dialogs() -> void:
 		+ "via optical flow, discovering governing sparse nonlinear dynamics (SINDy), "
 		+ "predicting flow evolution, and performing turbulence, spectral, modal (POD/DMD), "
 		+ "and machine-learning diagnostics.\n\n"
-		+ "[b]Tools Used[/b]\n"
-		+ "PySINDy · PyTorch · OpenCV · NumPy · SciPy · scikit-learn · pandas · Matplotlib · "
-		+ "h5py · PyKrige · netCDF4 · PyArrow · ONNX · Pillow · Chaquopy · Urbanist · Godot\n\n"
+		+ "Built with open-source software.\n\n"
 		+ "[b]Downloads[/b]\n"
 		+ "[url=https://turbulencerealm.com/downloads/]https://turbulencerealm.com/downloads/[/url]\n\n"
 		+ "[b]Disclaimer[/b]\n"
@@ -395,6 +397,19 @@ func _connect_pages() -> void:
 		)
 	)
 
+	_rel_page.run_requested.connect(func(params: Dictionary) -> void:
+		var req := params.duplicate()
+		req["async"] = true
+		req["config"] = _setup_page.get_sindy_config()
+		_rel_page.set_busy(true)
+		_set_busy(true, "Running uncertainty & out-of-distribution analysis…")
+		_backend.call_rpc("run_reliability", req, func(_r: Dictionary, err: Dictionary) -> void:
+			if not err.is_empty():
+				_rel_page.set_busy(false)
+				_set_busy(false)
+				_show_error(str(err.get("message", "Uncertainty analysis failed")))
+		)
+	)
 	_viz_page.plot_requested.connect(func(kind: String, fidx: int, params: Dictionary) -> void:
 		var req := params.duplicate()
 		req["kind"] = kind
@@ -562,7 +577,7 @@ func _make_stepper_clickable(badge: PanelContainer, tip: String, on_click: Calla
 
 func _select_page(idx: int) -> void:
 	_current_page = clampi(idx, 0, PAGES.size() - 1)
-	var pages := [_setup_page, _viz_page, _ml_page, _infer_page, _export_page]
+	var pages := [_setup_page, _viz_page, _rel_page, _ml_page, _infer_page, _export_page]
 	for i in pages.size():
 		pages[i].visible = (i == _current_page)
 		var b := _nav_btns[i]
@@ -585,9 +600,9 @@ func _select_page(idx: int) -> void:
 			b.remove_theme_color_override("font_color")
 			b.remove_theme_color_override("font_pressed_color")
 			b.remove_theme_color_override("font_hover_pressed_color")
-	if _current_page != 3 and _infer_page != null:
+	if _current_page != 4 and _infer_page != null:
 		_infer_page.stop_playback()
-	if _current_page == 4:
+	if _current_page == 5:
 		_refresh_history()
 
 
@@ -614,8 +629,11 @@ func _apply_responsive() -> void:
 	_help_btn.visible = not _is_mobile
 	_run_all_btn.text = "Run" if _is_mobile else "Run pipeline"
 	_backend_lbl.visible = not _is_mobile
-	for nb in _nav_btns:
+	for i in _nav_btns.size():
+		var nb := _nav_btns[i]
 		nb.size_flags_horizontal = Control.SIZE_EXPAND_FILL if _is_mobile else Control.SIZE_SHRINK_BEGIN
+		nb.text = PAGE_LABELS_SHORT[i] if _is_mobile else PAGE_LABELS[i]
+		nb.tooltip_text = PAGE_LABELS[i]
 
 	if _is_mobile and nav_track != null and nav_track.get_parent() != _top_row2:
 		nav_track.reparent(_top_row2)
@@ -629,6 +647,7 @@ func _apply_responsive() -> void:
 
 	_setup_page.set_mobile(_is_mobile)
 	_viz_page.set_mobile(_is_mobile)
+	_rel_page.set_mobile(_is_mobile)
 	_ml_page.set_mobile(_is_mobile)
 	_infer_page.set_mobile(_is_mobile)
 	_export_page.set_mobile(_is_mobile)
@@ -702,6 +721,8 @@ func _on_backend_event(ev: Dictionary) -> void:
 			UiKit.set_badge_state(_step_pred, "③ Predict", badge_state)
 		elif job == "inference":
 			_infer_page.on_inference_error()
+		elif job == "reliability":
+			_rel_page.set_busy(false)
 		if is_cancel:
 			_set_status("Cancelled %s." % job.replace("_", " "), UiTheme.WARNING)
 		else:
@@ -720,6 +741,8 @@ func _handle_job_done(job: String, res: Dictionary) -> void:
 			_n_frames = int(res.get("frames", 0))
 			_setup_page.on_optical_flow_done(res)
 			_viz_page.set_flow_available(_n_frames)
+			_rel_page.set_flow_available(_n_frames)
+			_rel_page.clear_results()
 			_ml_page.set_flow_available(_n_frames > 0)
 			_infer_page.set_flow_available(_n_frames)
 			_export_page.set_export_enabled(_n_frames > 0)
@@ -731,6 +754,7 @@ func _handle_job_done(job: String, res: Dictionary) -> void:
 				_run_sindy(_setup_page.get_sindy_config())
 		"sindy":
 			_setup_page.on_sindy_done(res)
+			_rel_page.clear_results()
 			UiKit.set_badge_state(_step_sindy, "② SINDy", "done")
 			UiKit.set_badge_state(_step_pred, "③ Predict", "idle")
 			if _auto_chain:
@@ -750,6 +774,15 @@ func _handle_job_done(job: String, res: Dictionary) -> void:
 			if _demo_video != "":
 				_refresh_history()
 				_demo_ready_for_shot = true
+		"reliability":
+			_rel_page.set_busy(false)
+			_rel_page.on_result(res)
+			var cv: Dictionary = res.get("coverage", {})
+			var ood_n := (res.get("ood", {}).get("flagged_frames", []) as Array).size()
+			if cv.get("test", null) != null:
+				_set_status("Uncertainty: %.0f%% of test points inside the 95%% band · %d OOD frame(s)." % [float(cv["test"]) * 100.0, ood_n], UiTheme.SUCCESS)
+			else:
+				_set_status("Uncertainty analysis complete · %d OOD frame(s)." % ood_n, UiTheme.SUCCESS)
 		"cross_validation":
 			_setup_page.on_cv_done(res)
 			_set_status("Cross-validation complete.", UiTheme.SUCCESS)
@@ -804,6 +837,8 @@ func _open_video_path(path: String, auto_run: bool) -> void:
 		_roi_dialog.clear_calibration_line()
 		_setup_page.on_video_loaded(r, _calib_m / maxf(_calib_px, 1e-6))
 		_viz_page.set_flow_available(0)
+		_rel_page.set_flow_available(0)
+		_rel_page.clear_results()
 		_ml_page.set_flow_available(false)
 		_infer_page.set_flow_available(0)
 		_export_page.set_export_enabled(false)
@@ -832,6 +867,7 @@ func _apply_loaded_project(r: Dictionary, p: String) -> void:
 	_roi_dialog.clear_calibration_line()
 	_setup_page.on_project_loaded(r)
 	_viz_page.set_flow_available(_n_frames if has_flow else 0)
+	_rel_page.set_flow_available(_n_frames if has_flow else 0)
 	_ml_page.set_flow_available(has_flow)
 	_infer_page.set_flow_available(_n_frames if has_flow else 0)
 	_export_page.set_export_enabled(has_flow)
@@ -996,6 +1032,14 @@ func _process(_delta: float) -> void:
 		get_tree().quit(0)
 
 
+## Tour: wait until no backend job is running (a click while busy is refused).
+func _wait_idle(max_frames: int = 20000) -> void:
+	var n := 0
+	while _cancel_btn.visible and n < max_frames:
+		await get_tree().process_frame
+		n += 1
+
+
 func _wait_job(job_name: String, max_frames: int = 360) -> void:
 	var n := 0
 	while _tour_last_done != job_name and n < max_frames:
@@ -1017,9 +1061,10 @@ func _run_tour() -> void:
 	await _tour_cursor.click_control(_setup_page._btn_roi, 16, 8)
 	_open_roi_dialog()
 	await _tour_cursor.wait_frames(18)
-	# ROI covers the whole smoke plume: from the top of the frame down to just
-	# above the flame, and across the full lateral spread of the plume.
-	var roi_tour := [128, 0, 440, 300]
+	# ROI covers the whole smoke plume over the clip: the smoke spans x 131-421
+	# from the top of the frame down to the flame (y ~311); the box adds a small
+	# margin and stops just above the candle's wax top (y 322).
+	var roi_tour := [120, 0, 436, 318]
 	var va := Vector2(roi_tour[0], roi_tour[1])
 	var vb := Vector2(roi_tour[2], roi_tour[3])
 	var pa: Vector2 = _roi_dialog.tour_vid_to_viewport(va)
@@ -1033,15 +1078,46 @@ func _run_tour() -> void:
 		_roi_dialog.tour_set_roi(va, va.lerp(vb, u))
 		await get_tree().process_frame
 	await _tour_cursor.wait_frames(20)
-	_roi_dialog.hide()
-	_on_roi_applied(roi_tour, 125.0, 0.1)
-	await _tour_cursor.wait_frames(16)
+	# Spatial calibration: switch to Calibration Line and draw across the candle's
+	# diameter (24 px edge to edge at row 338); a standard votive candle is
+	# 38 mm across -> 0.038 m / 24 px = 0.00158 m/px.
+	print("TOUR_MARK calibrate ", _tour_frame)
+	var lb: Button = _roi_dialog.tour_line_button()
+	await _tour_cursor.move_to(_roi_dialog.tour_control_pos(lb), 16)
+	_tour_cursor.trigger_click()
+	_roi_dialog.tour_set_mode(1)
+	await _tour_cursor.wait_frames(14)
+	var la := Vector2(303, 338)
+	var lb_v := Vector2(327, 338)
+	var qa: Vector2 = _roi_dialog.tour_vid_to_viewport(la)
+	var qb: Vector2 = _roi_dialog.tour_vid_to_viewport(lb_v)
+	await _tour_cursor.move_to(qa, 14)
+	_tour_cursor.trigger_click()
+	for i in range(1, 25):
+		var u := float(i) / 24.0
+		_tour_cursor.set_pos(qa.lerp(qb, u))
+		_roi_dialog.tour_set_cal_line(la, la.lerp(lb_v, u))
+		await get_tree().process_frame
+	await _tour_cursor.wait_frames(24)
+	# Type the candle's real diameter into Known length (m)
+	await _tour_cursor.move_to(_roi_dialog.tour_control_pos(_roi_dialog.tour_known_field()), 14)
+	_tour_cursor.trigger_click()
+	await _tour_cursor.wait_frames(8)
+	_roi_dialog.tour_set_known_m(0.038)
+	await _tour_cursor.wait_frames(40)
+	await _tour_cursor.move_to(_roi_dialog.tour_control_pos(_roi_dialog.get_ok_button()), 16)
+	_tour_cursor.trigger_click()
+	await _tour_cursor.wait_frames(6)
+	_roi_dialog.tour_apply()
+	await _tour_cursor.wait_frames(24)
 
 	# Run optical flow
 	_tour_last_done = ""
 	await _tour_cursor.click_control(_setup_page._btn_flow, 16, 8)
 	_run_optical_flow(_setup_page.get_flow_config())
-	await _wait_job("optical_flow", 480)
+	print("TOUR_MARK wait_optical_flow ", _tour_frame)
+	await _wait_job("optical_flow", 20000)
+	print("TOUR_MARK done_optical_flow ", _tour_frame)
 	await _tour_cursor.wait_frames(30)
 
 	# SINDy discovery
@@ -1049,10 +1125,14 @@ func _run_tour() -> void:
 	_tour_last_done = ""
 	await _tour_cursor.click_control(_setup_page._btn_sindy, 16, 8)
 	_run_sindy(_setup_page.get_sindy_config())
-	await _wait_job("sindy", 480)
+	print("TOUR_MARK wait_sindy ", _tour_frame)
+	await _wait_job("sindy", 20000)
+	print("TOUR_MARK done_sindy ", _tour_frame)
 	_tour_last_done = ""
 	_run_prediction(false, false)
-	await _wait_job("prediction", 480)
+	print("TOUR_MARK wait_prediction ", _tour_frame)
+	await _wait_job("prediction", 20000)
+	print("TOUR_MARK done_prediction ", _tour_frame)
 	await _tour_cursor.wait_frames(42)
 
 	# Visualization tab
@@ -1067,19 +1147,90 @@ func _run_tour() -> void:
 		_viz_page._kind_opt.item_selected.emit(2)
 		await _tour_cursor.wait_frames(40)
 
-	# ML Models & Inference tabs
-	print("TOUR_MARK ml ", _tour_frame)
+	# Reliability tab: ensemble uncertainty band and out-of-distribution check
+	print("TOUR_MARK rel ", _tour_frame)
 	await _tour_cursor.click_control(_nav_btns[2], 18, 8)
 	_select_page(2)
+	await _tour_cursor.wait_frames(30)
+	_rel_page.tour_set_members(6)
+	await _wait_idle()
+	_tour_last_done = ""
+	await _tour_cursor.click_control(_rel_page.tour_run_button(), 16, 8)
+	_rel_page._on_run()
+	print("TOUR_MARK relwait ", _tour_frame)
+	await _wait_job("reliability", 20000)
+	print("TOUR_MARK reldone ", _tour_frame)
 	await _tour_cursor.wait_frames(36)
-	await _tour_cursor.click_control(_nav_btns[3], 14, 8)
+	for i in range(0, 90):
+		_rel_page.tour_scroll_to(i * 14)
+		await get_tree().process_frame
+	await _tour_cursor.wait_frames(30)
+	for i in range(90, 160):
+		_rel_page.tour_scroll_to(i * 14)
+		await get_tree().process_frame
+	await _tour_cursor.wait_frames(30)
+
+	# ML Models & Inference tabs
+	print("TOUR_MARK ml ", _tour_frame)
+	await _tour_cursor.click_control(_nav_btns[3], 18, 8)
 	_select_page(3)
+	await _tour_cursor.wait_frames(30)
+	# Train the Navier-Stokes PINN on the measured plume field
+	var pidx := 0
+	for i in _ml_page._specs.size():
+		if str(_ml_page._specs[i].get("key", "")) == "pinn":
+			pidx = i
+			break
+	await _tour_cursor.click_control(_ml_page._model_opt, 16, 6)
+	_ml_page._model_opt.select(pidx)
+	_ml_page._on_model_selected(pidx)
+	await _tour_cursor.wait_frames(40)
+	await _wait_idle()
+	_tour_last_done = ""
+	await _tour_cursor.click_control(_ml_page._run_btn, 16, 8)
+	_ml_page._on_run_pressed()
+	print("TOUR_MARK mlwait ", _tour_frame)
+	await _wait_job("ml", 60000)
+	print("TOUR_MARK mldone ", _tour_frame)
+	await _tour_cursor.wait_frames(72)
+
+	# Inference: attach the PINN just trained and run it on the clip
+	print("TOUR_MARK infer ", _tour_frame)
+	await _tour_cursor.click_control(_nav_btns[4], 14, 8)
+	_select_page(4)
+	await _tour_cursor.wait_frames(30)
+	await _tour_cursor.click_control(_infer_page._use_last_btn, 16, 8)
+	_infer_page.use_last_model_requested.emit()
+	var nwait := 0
+	while not _infer_page._has_model and nwait < 2000:
+		await get_tree().process_frame
+		nwait += 1
+	await _tour_cursor.wait_frames(30)
+	_tour_last_done = ""
+	await _tour_cursor.click_control(_infer_page._run_btn, 16, 8)
+	_infer_page._on_run_pressed()
+	await _wait_job("inference", 20000)
+	print("TOUR_MARK inferdone ", _tour_frame)
+	await _tour_cursor.wait_frames(48)
+	# Play the rollout across frames for a few seconds
+	await _tour_cursor.click_control(_infer_page._play_btn, 16, 8)
+	_infer_page._toggle_play()
+	print("TOUR_MARK play ", _tour_frame)
+	var played := 0
+	while played < 12 and nwait < 40000:
+		_tour_last_done = ""
+		await _wait_job("inference", 20000)
+		played += 1
+		nwait += 1
+	_infer_page.stop_playback()
+	await _wait_idle()
+	print("TOUR_MARK playdone ", _tour_frame)
 	await _tour_cursor.wait_frames(36)
 
 	# Export tab
 	print("TOUR_MARK export ", _tour_frame)
-	await _tour_cursor.click_control(_nav_btns[4], 16, 8)
-	_select_page(4)
+	await _tour_cursor.click_control(_nav_btns[5], 16, 8)
+	_select_page(5)
 	await _tour_cursor.wait_frames(40)
 
 	print("TOUR_MARK end ", _tour_frame)

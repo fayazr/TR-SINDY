@@ -295,6 +295,7 @@ def fit_sindy(
     feature_names: Optional[list[str]] = None,
     random_state: int = 0,
     progress_cb=None,
+    rows_per_frame: Optional[int] = None,
 ) -> dict:
     """Fit a SINDy model. Returns dict with model + metadata.
 
@@ -302,13 +303,19 @@ def fit_sindy(
     subsample of ``cfg.batch_size`` rows is used for the fit (pysindy's
     optimizers need the full design matrix in memory, so streaming batches
     is not possible). The subsample size is recorded in the result.
+
+    ``rows_per_frame``: when the rows are frame-major with the same pixels in
+    every frame (as the app's dataset builder makes them), Weak SINDy applies
+    its temporal test functions along each pixel's own history. Without it the
+    rows carry no time order, so the weak projection is skipped.
     """
     if not _HAS_PYSINDY:
         raise RuntimeError("pysindy is required for SINDy modelling.")
     lib = _build_library_for_method(cfg)
-    opt = _build_optimizer_for_method(cfg)
-    model = ps.SINDy(feature_library=lib, optimizer=opt)
     total = X.shape[0]
+    weak_projected = False
+    if cfg.method == "weak":
+        X, Xdot, weak_projected = _weak_project(X, Xdot, rows_per_frame, cfg.weak_temporal_freq)
     bs = max(cfg.batch_size, 1)
     if total > bs:
         rng = np.random.default_rng(random_state)
@@ -329,23 +336,15 @@ def fit_sindy(
     if X_fit.shape[0] == 0:
         raise ValueError("No finite samples available for SINDy fitting.")
 
-    # Weak-SINDy: project (X, Xdot) through a compact-support smooth bump
-    # (Hann) test-function kernel to suppress derivative noise before sparse
-    # regression while keeping the fitted model directly callable via predict().
-    if cfg.method == "weak":
-        win = max(3, 2 * int(cfg.weak_temporal_freq) + 1)
-        if X_fit.shape[0] >= 2 * win:
-            w_kern = np.hanning(win + 2)[1:-1]
-            w_kern = w_kern / np.sum(w_kern)
-            pad = win // 2
-            X_pad = np.pad(X_fit, ((pad, win - 1 - pad), (0, 0)), mode="edge")
-            Xd_pad = np.pad(Xdot_fit, ((pad, win - 1 - pad), (0, 0)), mode="edge")
-            X_weak = np.zeros_like(X_fit)
-            Xd_weak = np.zeros_like(Xdot_fit)
-            for k_i, wk in enumerate(w_kern):
-                X_weak += wk * X_pad[k_i : k_i + X_fit.shape[0]]
-                Xd_weak += wk * Xd_pad[k_i : k_i + Xdot_fit.shape[0]]
-            X_fit, Xdot_fit = X_weak, Xd_weak
+    # Normalised-column STLSQ thresholds coefficients scaled by each column's
+    # L2 norm, which grows as sqrt(rows). Scale the threshold the same way and
+    # by the target RMS, so a term survives when its typical contribution is at
+    # least `threshold` x the RMS of the time derivative it explains.
+    n_fit = X_fit.shape[0]
+    t_rms = float(np.sqrt(np.mean(Xdot_fit**2))) if n_fit else 1.0
+    norm_scale = float(np.sqrt(max(n_fit, 1))) * (t_rms if t_rms > 0 else 1.0)
+    opt = _build_optimizer_for_method(cfg, norm_scale=norm_scale)
+    model = ps.SINDy(feature_library=lib, optimizer=opt)
 
     if progress_cb:
         progress_cb(0, 1, "fit")
@@ -363,7 +362,41 @@ def fit_sindy(
         "n_features": X.shape[1],
         "n_samples_fit": int(X_fit.shape[0]),
         "n_samples_total": int(total),
+        "weak_projected": weak_projected,
     }
+
+
+def _weak_project(X, Xdot, rows_per_frame, temporal_freq):
+    """Weak-form projection for Weak SINDy.
+
+    Convolves every pixel's time history of features and targets with a
+    compact-support Hann test function (width 2*temporal_freq + 3 frames).
+    Integrating against a smooth test function averages out the noise that
+    finite differences put into u_t, v_t. Returns (X, Xdot, applied).
+    """
+    rpf = int(rows_per_frame or 0)
+    n_rows = X.shape[0]
+    if rpf <= 0 or n_rows % rpf != 0:
+        log.info("weak SINDy: rows carry no frame layout; weak projection skipped")
+        return X, Xdot, False
+    n_f = n_rows // rpf
+    win = 2 * max(1, int(temporal_freq)) + 3
+    if n_f < 2 * win:
+        log.info("weak SINDy: %d frames is too short for a %d-frame test function", n_f, win)
+        return X, Xdot, False
+    kern = np.hanning(win + 2)[1:-1]
+    kern = kern / kern.sum()
+    pad = win // 2
+
+    def proj(A):
+        A3 = np.asarray(A, dtype=np.float64).reshape(n_f, rpf, A.shape[1])
+        Ap = np.pad(A3, ((pad, win - 1 - pad), (0, 0), (0, 0)), mode="edge")
+        out = np.zeros_like(A3)
+        for k, wk in enumerate(kern):
+            out += wk * Ap[k : k + n_f]
+        return out.reshape(n_rows, A.shape[1])
+
+    return proj(X), proj(Xdot), True
 
 
 def _build_library_for_method(cfg: SINDyConfig):
@@ -403,7 +436,7 @@ def _build_library_for_method(cfg: SINDyConfig):
     return build_library(cfg.library, cfg.degree, cfg.n_freq)
 
 
-def _build_optimizer_for_method(cfg: SINDyConfig):
+def _build_optimizer_for_method(cfg: SINDyConfig, norm_scale: float = 1.0):
     """Build the appropriate optimizer for the SINDy method."""
     method = cfg.method
 
@@ -429,7 +462,7 @@ def _build_optimizer_for_method(cfg: SINDyConfig):
         # Column normalization is critical when spatial derivatives (1/dx) or
         # rational terms span many orders of magnitude.
         if cfg.optimizer == "stlsq":
-            return STLSQ(threshold=cfg.threshold, normalize_columns=True)
+            return STLSQ(threshold=cfg.threshold * norm_scale, normalize_columns=True)
         return build_optimizer(cfg.optimizer, cfg.threshold, None)
 
     # classical, sindyc — use standard optimizer

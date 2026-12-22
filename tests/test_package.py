@@ -23,7 +23,7 @@ class TestBuildMetadata:
         of_result = {"backend": "farneback", "frames": 100, "roi_h": 180, "roi_w": 90, "FPS": 30.0}
         sindy_result = {"library": "polynomial", "n_features": 10}
         meta = export.build_metadata(project_state, of_result, sindy_result)
-        assert meta["app"] == "Turbulence Realm - SINDy"
+        assert meta["app"] == "Drishti Vision"
         assert meta["video_file"] == "test.mp4"
         assert meta["optical_flow"]["backend"] == "farneback"
         assert meta["sindy"]["library"] == "polynomial"

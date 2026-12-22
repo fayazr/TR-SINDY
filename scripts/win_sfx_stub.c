@@ -22,7 +22,7 @@
 #define APP_DIR L"DrishtiVision"
 #endif
 #ifndef APP_VERSION
-#define APP_VERSION L"3.0.0"
+#define APP_VERSION L"3.0.2"
 #endif
 #ifndef APP_EXE
 #define APP_EXE L"DrishtiVision.exe"

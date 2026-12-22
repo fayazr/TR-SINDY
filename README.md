@@ -55,7 +55,7 @@ a newline-delimited JSON-RPC bridge (`stdio` on desktop, `TCP` on Android).
   presets in `godot/export_presets.cfg` (with Android SAF `content://` URI
   caching and `TR_KEYSTORE_*` release-signing overrides).
 - **Retired PyQt6 UI** (`gui.py`, `roi_dialog.py`, `settings_dialog.py`,
-  `theme.py`, `glass_background.py`). CLI (`tr-sindy-cli`) and programmatic
+  `theme.py`, `glass_background.py`). CLI (`drishti-cli`) and programmatic
   Python APIs remain unchanged.
 
 ### Screenshots
@@ -725,99 +725,89 @@ Settings are persisted via QSettings and survive restarts.
 **Help → About** shows the Turbulence Realm brand logo, app version, a short
 description, and a link to [www.turbulencerealm.com](https://www.turbulencerealm.com).
 
-## Using the CLI
+## Using the CLI (`drishti-cli`)
 
-The CLI supports batch processing and preset management:
+`drishti-cli` runs Drishti Vision without the GUI. It drives the same engine
+as the app, so a CLI run and a GUI run with the same settings give the same
+flow field, equations, prediction and exports. Use it for scripted pipelines,
+servers without a display, and very long queues; for a handful of clips the
+app alone is enough.
 
-### Process a single video
+| Where | How to run it |
+|---|---|
+| Source checkout | `pip install -e .` then `drishti-cli ...` (or `python -m tr_sindy_app.cli ...`) |
+| Linux AppImage | `./DrishtiVision-3.0.1-x86_64.AppImage cli ...`, or symlink the AppImage as `drishti-cli` |
+| Windows | `drishti-cli.cmd ...` in the app folder (the portable zip, or `%LOCALAPPDATA%\DrishtiVision\3.0.1\` after the single-file `.exe` has run once) |
+
+`tr-sindy-cli` remains as an alias for existing scripts.
+
+### Process one or more videos
 
 ```bash
-tr-sindy-cli process video.mp4 \
-    --roi 600,300,1300,750 \
-    --calib-px 200 --calib-m 0.1 \
-    --backend farneback \
-    --library polynomial --degree 3 --threshold 0.07 \
-    --export-dir ./out \
-    --formats csv,hdf5,pdf
+drishti-cli process clip.mp4 --roi 120,0,436,318 --calib-px 24 --calib-m 0.038 \
+    --preset tvl1-turbulent --method classical --degree 3 --threshold 0.07 \
+    --export-dir ./out --formats csv,hdf5,pdf
+
+# several clips with shared settings: each goes to ./out/<clip name>/
+drishti-cli process "runs/*.mp4" --calib-px 24 --calib-m 0.038 --export-dir ./out
+
+# a bubble wake exported from Gathi Track (sets video, ROI and scale)
+drishti-cli process --wake bubble3.trwake.json
 ```
 
-**Arguments:**
+| Flag | Meaning | Default |
+|---|---|---|
+| `--roi x1,y1,x2,y2` | Region of interest in video pixels | full frame |
+| `--calib-px`, `--calib-m` | A reference length in pixels and in metres | required |
+| `--preset NAME` | Apply a saved preset first; other flags override it | none |
+| `--backend` | `farneback`, `lucas_kanade`, `tvl1`, `raft`, `pwcnet` | app default |
+| `--multiscale`, `--gauss`, `--nlm`, `--quality`, `--temporal-smoothing` | Flow pre/post-processing as in the Setup tab | app default |
+| `--method` | `classical`, `ensemble`, `sindy_pi`, `pde_find`, `weak`, `sindyc` | `classical` |
+| `--library`, `--degree`, `--n-freq`, `--optimizer`, `--threshold`, `--divergence-free` | SINDy settings | app default |
+| `--free-rollout` / `--no-predict` | Predict from the first frame only / skip prediction | one-step prediction |
+| `--formats` | Any of `csv,hdf5,netcdf,parquet,json,pdf,images,mp4` | `csv,json,pdf` |
+| `--export-dir` | Output folder | `./output` |
+| `--no-project` | Do not save `project.trsindy` (reopen it in the app) | saved |
+| `--output FILE` | Also write every job summary to one JSON file | none |
+| `-v` | Progress and debug logging | off |
 
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--roi` | ROI as `x0,y0,x1,y1` (pixels) | required |
-| `--calib-px` | Calibration line length in pixels | required |
-| `--calib-m` | Calibration line length in meters | required |
-| `--backend` | Optical-flow backend | `farneback` |
-| `--library` | SINDy library | `polynomial` |
-| `--degree` | Polynomial degree | `3` |
-| `--threshold` | Sparsity threshold | `0.07` |
-| `--optimizer` | SINDy optimizer | `stlsq` |
-| `--export-dir` | Output directory | `./out` |
-| `--formats` | Export formats (comma-separated) | `csv,json` |
-| `--seed` | Random seed for reproducibility | none |
-| `--verbose` | Enable verbose logging | off |
+Every run writes `summary.json` (settings, frame count, mean and peak |V|,
+the discovered equations, prediction metrics and the files written).
 
-### Batch processing
-
-Create a JSON file with multiple jobs:
+### Batch file with per-video settings
 
 ```json
-[
-  {
-    "video": "experiment1.mp4",
-    "roi": [600, 300, 1300, 750],
-    "calib_px": 200,
-    "calib_m": 0.1,
-    "backend": "farneback",
-    "library": "polynomial",
-    "degree": 3,
-    "threshold": 0.07,
-    "export_dir": "./out/exp1",
-    "formats": ["csv", "hdf5", "pdf"]
-  },
-  {
-    "video": "experiment2.mp4",
-    "roi": [100, 50, 800, 600],
-    "calib_px": 150,
-    "calib_m": 0.05,
-    "backend": "lucas_kanade",
-    "library": "fourier",
-    "degree": 2,
-    "threshold": 0.05,
-    "export_dir": "./out/exp2",
-    "formats": ["csv", "json"]
-  }
-]
+{
+  "defaults": {"calib_px": 24, "calib_m": 0.038, "formats": ["csv", "json"]},
+  "jobs": [
+    {"video": "exp1.mp4", "roi": [128, 0, 440, 300], "preset": "tvl1-turbulent"},
+    {"video": "exp2.mp4", "optical_flow": {"backend": "lucas_kanade"},
+     "sindy": {"method": "weak", "library": "fourier", "threshold": 0.05},
+     "export_dir": "out/exp2"},
+    {"wake": "bubble3.trwake.json"}
+  ]
+}
 ```
-
-Run with:
 
 ```bash
-tr-sindy-cli batch jobs.json
+drishti-cli batch jobs.json --output results.json
 ```
 
-### Preset management
+A plain list of jobs also works. Relative paths are resolved against the job
+file, and `export_dir` defaults to `out/<video name>`. A job that fails is
+reported and the batch continues; the exit code is 0 when everything
+succeeded, 2 when some jobs failed and 1 when all failed.
+
+### Presets
 
 ```bash
-# List available presets
-tr-sindy-cli presets list
-
-# Apply a preset to a video
-tr-sindy-cli presets apply farneback-default video.mp4 \
-    --roi 600,300,1300,750 --calib-px 200 --calib-m 0.1 \
-    --export-dir ./out
+drishti-cli presets list
+drishti-cli presets show tvl1-turbulent
+drishti-cli presets delete my-old-preset
 ```
 
-### Other CLI commands
-
-```bash
-# Show version
-tr-sindy-cli --version
-
-# Show help
-tr-sindy-cli --help
-```
+Presets are shared with the app (save them on its Export tab) and stored in
+`~/.tr_sindy/presets/`.
 
 ## Building from Source
 

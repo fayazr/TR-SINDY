@@ -65,6 +65,7 @@ function collectHits() {
     [T0.sindy, 'stamp'],
     [T0.viz, 'ping'],
     [T0.ml, 'tag'],
+    [T0.infer, 'ping'],
     [T0.export, 'ping'],
     [T_OUTRO, 'end'],
   ];
@@ -99,9 +100,14 @@ function render(t) {
     playTourClip($('#img-tour-viz'), 'tour_viz', t, T0.viz, T0.ml);
   }
 
-  // 5. Real App: ML Models & Inference
-  if (setScene('#sc-ml', t, T0.ml, T0.export)) {
-    playTourClip($('#img-tour-ml'), 'tour_ml', t, T0.ml, T0.export);
+  // 5. Real App: ML Models (PINN training)
+  if (setScene('#sc-ml', t, T0.ml, T0.infer)) {
+    playTourClip($('#img-tour-ml'), 'tour_ml', t, T0.ml, T0.infer);
+  }
+
+  // 5b. Real App: Inference with the trained PINN
+  if (setScene('#sc-infer', t, T0.infer, T0.export)) {
+    playTourClip($('#img-tour-infer'), 'tour_infer', t, T0.infer, T0.export);
   }
 
   // 6. Real App: Export

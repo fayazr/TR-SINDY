@@ -1,4 +1,4 @@
-"""Turbulence Realm - SINDy application package.
+"""Drishti Vision (Turbulence Realm) application package.
 
 A modular fluid-flow analysis platform combining optical flow, SINDy,
 machine-learning methods, advanced analysis, rich visualisation and
@@ -16,9 +16,9 @@ try:  # Prefer version from installed package metadata.
     try:
         __version__ = _pkg_version("tr-sindy")
     except PackageNotFoundError:
-        __version__ = "2.2.1"
+        __version__ = "3.0.3"
 except Exception:  # pragma: no cover - very old Python or no metadata
-    __version__ = "2.2.1"
+    __version__ = "3.0.3"
 
 from .app import main
 

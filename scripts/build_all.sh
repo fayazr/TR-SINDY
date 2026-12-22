@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build all Drishti Vision 3.0.0 release targets:
+# Build all Drishti Vision 3.0.3 release targets:
 #   1. Linux x86_64 AppImage (with bundled Python 3.12)
 #   2. Windows x86_64 portable .exe + .zip (with embeddable Python 3.12)
 #   3. Android arm64 APK (signed, with embedded Chaquopy Python 3.10 + TRPython plugin)
@@ -41,7 +41,7 @@ done
 echo "================ BUILD SUMMARY ================="
 ls -lh \
   "$SCRIPT_DIR/../build/linux/DrishtiVision.x86_64" \
-  "$SCRIPT_DIR/../build/DrishtiVision-3.0.0-x86_64.AppImage" \
+  "$SCRIPT_DIR/../build/DrishtiVision-3.0.3-x86_64.AppImage" \
   "$SCRIPT_DIR/../build/windows/DrishtiVision.exe" \
-  "$SCRIPT_DIR/../build/DrishtiVision-3.0.0-windows-x86_64.zip" \
+  "$SCRIPT_DIR/../build/DrishtiVision-3.0.3-windows-x86_64.zip" \
   "$SCRIPT_DIR/../build/android/DrishtiVision-arm64.apk" 2>/dev/null || true

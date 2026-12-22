@@ -1,4 +1,4 @@
-"""Godot 4.7 frontend launcher for Turbulence Realm - SINDy.
+"""Godot 4.7 frontend launcher for Drishti Vision (Turbulence Realm).
 
 Resolves the Godot runtime (``GODOT`` env var, exported binary in ``build/``,
 or ``godot`` / ``godot4`` on ``PATH``) and launches the ``godot/`` project.
@@ -45,7 +45,7 @@ def _find_godot() -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Launch the Turbulence Realm - SINDy Godot application."""
+    """Launch the Drishti Vision Godot application."""
     extra = list(sys.argv[1:] if argv is None else argv)
     root = _repo_root()
     godot_dir = root / "godot"
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.stderr.write(
         "Could not find Godot 4.7 ('godot'/'godot4' on PATH or GODOT env var) "
         "or an exported binary in build/.\n"
-        "You can still run the CLI (`tr-sindy-cli`) or backend bridge "
+        "You can still run the CLI (`drishti-cli`) or backend bridge "
         "(`python -m tr_sindy_app.bridge`).\n"
     )
     return 1

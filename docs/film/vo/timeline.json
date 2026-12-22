@@ -1,5 +1,5 @@
 {
- "total": 110.997,
+ "total": 153.776,
  "scenes": [
   {
    "id": "intro",
@@ -9,27 +9,32 @@
   {
    "id": "flow",
    "start": 18.009,
-   "end": 41.215
+   "end": 46.633
   },
   {
    "id": "sindy",
-   "start": 41.215,
-   "end": 64.266
+   "start": 46.633,
+   "end": 70.133
   },
   {
    "id": "viz",
-   "start": 64.266,
-   "end": 78.341
+   "start": 70.133,
+   "end": 96.059
   },
   {
    "id": "ml",
-   "start": 78.341,
-   "end": 92.929
+   "start": 96.059,
+   "end": 118.523
+  },
+  {
+   "id": "infer",
+   "start": 118.523,
+   "end": 135.708
   },
   {
    "id": "export",
-   "start": 92.929,
-   "end": 110.997
+   "start": 135.708,
+   "end": 153.776
   }
  ],
  "lines": [
@@ -38,70 +43,98 @@
    "scene": "intro",
    "start": 0.6,
    "end": 8.152,
-   "text": "Welcome to Drishti Vision \u2014 a cross-platform scientific instrument for video-based fluid-flow analysis."
+   "text": "Welcome to Drishti Vision, a cross-platform scientific instrument for video-based fluid-flow analysis."
   },
   {
    "i": 1,
    "scene": "intro",
    "start": 8.392,
    "end": 17.459,
-   "text": "It turns raw flow footage \u2014 like this rising candle plume \u2014 into velocity fields, governing equations, and neural surrogates."
+   "text": "It turns raw flow footage, like this rising candle plume, into velocity fields, governing equations, and neural surrogates."
   },
   {
    "i": 2,
    "scene": "flow",
    "start": 18.009,
-   "end": 26.99,
-   "text": "Start on the Setup tab: load your video, set the region of interest and metre-per-pixel scale, and pick an optical-flow backend."
+   "end": 32.409,
+   "text": "Start on the Setup tab: load your video and draw the region of interest around the whole plume. To calibrate, drag a line across the candle and type in its real diameter, so every pixel has a size in metres."
   },
   {
    "i": 3,
    "scene": "flow",
-   "start": 27.23,
-   "end": 40.665,
-   "text": "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT \u2014 with multi-scale pyramids, denoising, and forward-backward quality checks \u2014 every frame becomes a calibrated velocity field."
+   "start": 32.649,
+   "end": 46.083,
+   "text": "From dense Farneback and Lucas-Kanade to TV-L1 and deep RAFT, with multi-scale pyramids, denoising, and forward-backward quality checks, every frame becomes a calibrated velocity field."
   },
   {
    "i": 4,
    "scene": "sindy",
-   "start": 41.215,
-   "end": 45.428,
+   "start": 46.633,
+   "end": 50.847,
    "text": "Next, run Sparse Identification of Nonlinear Dynamics."
   },
   {
    "i": 5,
    "scene": "sindy",
-   "start": 45.668,
-   "end": 63.716,
-   "text": "Choose from six methods \u2014 Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control \u2014 to discover compact governing equations directly from the plume, complete with cross-validation and free-rollout stability tests."
+   "start": 51.087,
+   "end": 69.583,
+   "text": "Choose from six methods: Classical SINDy, SINDy-PI, PDE-FIND, Weak SINDy, Ensemble SINDy, or SINDy with control. Each one discovers compact governing equations directly from the plume, with cross-validation and free-rollout stability tests."
   },
   {
    "i": 6,
    "scene": "viz",
-   "start": 64.266,
-   "end": 77.791,
+   "start": 70.133,
+   "end": 83.658,
    "text": "Switch to Visualization to inspect actual-versus-predicted quiver overlays, vorticity and strain-rate fields, Proper Orthogonal Decomposition modes, energy spectra, and turbulence statistics."
   },
   {
    "i": 7,
-   "scene": "ml",
-   "start": 78.341,
-   "end": 92.379,
-   "text": "Need a learned surrogate? The ML Models tab trains physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs \u2014 then runs live rollouts on the Inference tab."
+   "scene": "viz",
+   "start": 83.898,
+   "end": 95.509,
+   "text": "The Reliability tab then trains an ensemble of SINDy models, giving ninety-five percent bands on every prediction and coefficient, and flags frames that fall outside the training data."
   },
   {
    "i": 8,
-   "scene": "export",
-   "start": 92.929,
-   "end": 104.022,
-   "text": "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations \u2014 each stamped with full provenance."
+   "scene": "ml",
+   "start": 96.059,
+   "end": 107.749,
+   "text": "Need a learned surrogate? The ML Models tab offers physics-informed neural networks, Fourier neural operators, DeepONet, ConvLSTM, and flow VAEs."
   },
   {
    "i": 9,
+   "scene": "ml",
+   "start": 107.989,
+   "end": 117.973,
+   "text": "Here we train a Navier-Stokes PINN on the measured plume. It fits the velocity field, while the physics loss keeps it consistent with incompressible flow."
+  },
+  {
+   "i": 10,
+   "scene": "infer",
+   "start": 118.523,
+   "end": 128.123,
+   "text": "On the Inference tab, attach the model you just trained and run it on the clip. Play the rollout to step the surrogate through every frame."
+  },
+  {
+   "i": 11,
+   "scene": "infer",
+   "start": 128.363,
+   "end": 135.158,
+   "text": "Each model remembers its training data, so inference warns you when new footage is out of distribution."
+  },
+  {
+   "i": 12,
    "scene": "export",
-   "start": 104.262,
-   "end": 110.577,
-   "text": "Drishti Vision. From raw footage to governing physics \u2014 on Linux, Windows, and Android."
+   "start": 135.708,
+   "end": 146.801,
+   "text": "Finally, export reproducible CSV, HDF5, NetCDF, Parquet, PDF reports, or quiver animations, each stamped with full provenance."
+  },
+  {
+   "i": 13,
+   "scene": "export",
+   "start": 147.041,
+   "end": 153.356,
+   "text": "Drishti Vision. From raw footage to governing physics, on Linux, Windows, and Android."
   }
  ]
 }

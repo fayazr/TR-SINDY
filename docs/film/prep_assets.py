@@ -24,7 +24,7 @@ from tr_sindy_app import analysis, optical_flow, sindy_core
 from tr_sindy_app.bridge import plots
 
 VIDEO = pathlib.Path("/mnt/StorageDrive/Candle-flow-2.mp4")
-OUT = ROOT / "docs/film"
+OUT = pathlib.Path(__file__).resolve().parent
 F_RAW = OUT / "footage/raw"
 F_FLOW = OUT / "footage/flow"
 F_VORT = OUT / "footage/vorticity"
@@ -60,9 +60,15 @@ def main() -> None:
         save_jpg(F_RAW / f"{i:04d}.jpg", rs)
 
     # Compute dense Farneback optical flow on downsampled plume ROI (320x180)
-    # Using mpp = 0.0008 m/px (~25 cm wide Schlieren field of view)
+    # Calibration, as in the app tutorial: the candle is 24 px across in the
+    # 640 px tour clip (48 px in this 1280 px source) and is a standard 38 mm
+    # votive, so one source pixel is 0.038 / (24 * w0 / 640) m. This flow runs
+    # on a cropped, downsampled 320x180 copy, so each working pixel covers
+    # (crop width / 320) source pixels.
     FW, FH = 320, 180
-    mpp = 0.0008
+    h0, w0 = raw_frames[0].shape[:2]
+    crop_w = int(w0 * 0.97) - int(w0 * 0.03)
+    mpp = 0.038 / (24.0 * w0 / 640.0) * (crop_w / FW)
     grays = []
     for fr in raw_frames:
         h, w = fr.shape[:2]

@@ -5,6 +5,69 @@ All notable changes to Turbulence Realm — SINDy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.3] - 2026-12-22
+
+### Fixed
+- **Reliability tab stopped drawing its results.** The mean band KPI used a
+  `%g` format, which GDScript does not support, so the page stopped before the
+  OOD count, summary and plots were shown.
+- **Weak SINDy kept almost every library term** (about 300 on a candle plume).
+  Normalised-column STLSQ compared the threshold with coefficients scaled by
+  each column's L2 norm, which grows with the number of rows. The threshold for
+  Weak SINDy, PDE-FIND and SINDy-PI is now relative: a term survives when its
+  typical contribution is at least `threshold` × the RMS of its target. The
+  candle demo now gives 13 to 18 terms with the same prediction accuracy.
+- **Weak SINDy's test functions ran over unrelated pixels.** The dataset now
+  samples the same pixels in every frame, and the temporal test function is
+  applied along each pixel's own history before subsampling.
+
+## [3.0.2] - 2026-12-22
+
+### Added
+- **Reliability tab: uncertainty quantification and out-of-distribution
+  checks.** An ensemble of SINDy models fitted on bootstrap resamples of whole
+  frames gives one-step prediction bands, calibrated by split conformal
+  prediction on held-back frames and checked on held-out test frames; term
+  inclusion probabilities and coefficient intervals; a robust Mahalanobis
+  out-of-distribution score per pixel and per frame; and maps of band width,
+  error and OOD distance. Four plots, KPIs and a JSON summary.
+- `drishti-cli process --uq` (`--uq-models`, `--uq-train-fraction`) and the
+  `uq` batch key write the same plots and `reliability.json` to
+  `<export dir>/uncertainty/`.
+- Trained ML models store their training-input statistics; inference warns
+  when new input differs in calibration, frame rate or range, with an
+  *Input vs training* plot.
+- The PDF report starts with the calibration (reference line, m/px, px/m,
+  ROI) and includes the reliability results.
+
+### Fixed
+- The calibration dialog's *Known length* field snapped 0.1 m to 0.1001 m,
+  so every calibration was 0.1 % off.
+- The PDF report computed prediction errors against an empty prediction when
+  none had been run, and carried the old app name.
+- The Python core reported version 2.3.0.
+
+## [3.0.1] - 2026-12-21
+
+### Changed
+- **`drishti-cli`** replaces `tr-sindy-cli` as the command name (the old name
+  stays as an alias). The CLI now runs the same engine as the app, adds
+  `--preset`, `--method`, `--free-rollout`, `--wake` (Gathi Track
+  `.trwake.json`), multiple videos and globs, NetCDF/Parquet/MP4 exports, a
+  per-run `summary.json`, and a batch file with `defaults` that continues past
+  failed jobs.
+- Release packages expose the CLI: `DrishtiVision-*.AppImage cli ...` (or a
+  `drishti-cli` symlink) on Linux and `drishti-cli.cmd` on Windows.
+- ML surrogates and the Navier-Stokes PINN reworked (see commit 266d516).
+
+### Fixed
+- CLI predictions compared the predicted acceleration with the measured
+  velocity and ignored the metre scale of spatial derivatives, so its
+  prediction errors and exported predictions were wrong.
+- CLI batch jobs ignored `formats` given as a list and stopped at the first
+  failing job; the README documented options that did not exist
+  (`--seed`, `presets apply`).
+
 ## [Unreleased]
 
 ### Added

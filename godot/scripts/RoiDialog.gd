@@ -144,7 +144,8 @@ func _init() -> void:
 	cal_row.add_theme_constant_override("separation", 12)
 	root.add_child(cal_row)
 	_px_spin = _mk_spin(1.0, 10000.0, 0.5, 100.0)
-	_m_spin = _mk_spin(0.0001, 100.0, 0.001, 0.1)
+	# step == min so that values snap to exact multiples (0.1 stays 0.1, not 0.1001)
+	_m_spin = _mk_spin(0.0001, 100.0, 0.0001, 0.1)
 	_px_spin.value_changed.connect(func(_v: float) -> void: _update_scale_label())
 	_m_spin.value_changed.connect(func(_v: float) -> void: _update_scale_label())
 	cal_row.add_child(UiKit.form_row("Reference line (px)", _px_spin))
@@ -295,6 +296,46 @@ func _vid_to_screen(vp: Vector2, r: Rect2) -> Vector2:
 func tour_vid_to_viewport(v: Vector2) -> Vector2:
 	var r := _image_draw_rect()
 	return Vector2(position) + _overlay.get_global_rect().position + _vid_to_screen(v, r)
+
+
+## Tour helper: centre of a dialog control in the parent viewport.
+func tour_control_pos(c: Control) -> Vector2:
+	return Vector2(position) + c.get_global_rect().get_center()
+
+
+func tour_line_button() -> Button:
+	return _mode_line_btn
+
+
+func tour_set_mode(m: int) -> void:
+	_set_mode(m)
+
+
+## Tour helper: draw the calibration line live between two video pixels.
+func tour_set_cal_line(a: Vector2, b: Vector2) -> void:
+	_cal_p0 = a
+	_cal_p1 = b
+	_has_cal_line = a.distance_to(b) >= 2.0
+	if _has_cal_line:
+		_px_spin.value = snappedf(a.distance_to(b), 0.1)
+	_update_scale_label()
+	_overlay.queue_redraw()
+
+
+## Tour helper: the Known length (m) field, and setting it.
+func tour_known_field() -> SpinBox:
+	return _m_spin
+
+
+func tour_set_known_m(m: float) -> void:
+	_m_spin.value = m
+	_update_scale_label()
+
+
+## Tour helper: press Apply Calibration (same path as a real click).
+func tour_apply() -> void:
+	_on_confirmed()
+	hide()
 
 
 ## Tour helper: set the ROI box live (draws the blue rectangle while dragging).

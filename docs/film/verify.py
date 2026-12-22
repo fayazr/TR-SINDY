@@ -125,7 +125,12 @@ def shot(fmt='png', q=None):
     p = {'format': fmt}
     if q:
         p['quality'] = q
-    return base64.b64decode(call('Page.captureScreenshot', p)['data'])
+    for _try in range(6):  # a loaded machine sometimes returns no data: retry the same frame
+        r = call('Page.captureScreenshot', p)
+        if 'data' in r:
+            return base64.b64decode(r['data'])
+        time.sleep(1.0 + _try)
+    raise RuntimeError('captureScreenshot returned no data 6 times')
 
 
 def frame(t):

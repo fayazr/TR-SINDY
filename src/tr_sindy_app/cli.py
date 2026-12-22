@@ -1,295 +1,516 @@
-"""Command-line batch processing interface for TR-SINDy.
+"""drishti-cli: headless batch processing for Drishti Vision.
 
-Examples:
-    python -m tr_sindy_app.cli process video.mp4 --roi 100,50,400,300 \\
-        --calib-px 120 --calib-m 0.1 --backend farneback \\
-        --library polynomial --degree 3 --threshold 0.07 \\
-        --export-dir ./out --formats csv,hdf5,pdf
+The CLI drives exactly the same analysis engine as the desktop app
+(:class:`tr_sindy_app.bridge.SindySession`), so optical flow, SINDy fits,
+predictions and exports are identical to a GUI run with the same settings.
 
-    python -m tr_sindy_app.cli batch jobs.json
+Examples::
 
-    python -m tr_sindy_app.cli presets list
-    python -m tr_sindy_app.cli presets apply farneback-default ...
+    # one clip
+    drishti-cli process clip.mp4 --roi 120,0,436,318 --calib-px 24 --calib-m 0.038
+
+    # several clips with shared settings, each into out/<clip name>/
+    drishti-cli process runs/*.mp4 --calib-px 24 --calib-m 0.038 --preset tvl1-turbulent \\
+        --export-dir out --formats csv,hdf5,pdf
+
+    # with uncertainty bands and an out-of-distribution check
+    drishti-cli process clip.mp4 --calib-px 24 --calib-m 0.038 --uq
+
+    # a wake exported from Gathi Track
+    drishti-cli process --wake bubble3.trwake.json
+
+    # many clips with per-clip settings
+    drishti-cli batch jobs.json --output results.json
+
+    drishti-cli presets list
+
+``tr-sindy-cli`` is kept as an alias of ``drishti-cli`` for existing scripts.
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
+import shutil
 import sys
-from typing import Optional
+import time
+from typing import Any, Optional
 
-import numpy as np
-from scipy.ndimage import gaussian_filter
-
-from . import analysis, export, optical_flow, project, sindy_core
 from ._logging import configure_cli_logging, get_logger
 
-log = get_logger(__name__)
+log = get_logger("tr_sindy_app.cli")  # stable name, also under `python -m`
+
+PROG = "drishti-cli"
+
+SINDY_METHODS = ["classical", "ensemble", "sindy_pi", "pde_find", "weak", "sindyc"]
+LIBRARIES = ["polynomial", "fourier", "combined", "custom", "trig"]
+OPTIMIZERS = ["stlsq", "sr3", "frols", "constrained_sr3"]
+BACKENDS = ["farneback", "lucas_kanade", "tvl1", "raft", "pwcnet"]
+
+# CLI format name -> (bridge export kind, output name inside the export dir)
+FORMATS: dict[str, tuple[str, str]] = {
+    "csv": ("csv", "csv"),
+    "hdf5": ("hdf5", "result.h5"),
+    "netcdf": ("netcdf", "result.nc"),
+    "parquet": ("parquet", "result.parquet"),
+    "json": ("metadata", "metadata.json"),
+    "pdf": ("pdf", "report.pdf"),
+    "images": ("images", "frames"),
+    "mp4": ("animation", "quiver.mp4"),
+}
+FORMAT_ALIASES = {"metadata": "json", "h5": "hdf5", "nc": "netcdf", "animation": "mp4"}
+
+# FlowConfig / SINDyConfig keys a job file or flag may set.
+FLOW_KEYS = [
+    "backend", "multiscale", "multiscale_levels", "temporal_smoothing", "temporal_alpha",
+    "temporal_window", "enable_gauss", "gauss_ksize", "gauss_sigma", "enable_nlm", "nlm_h",
+    "compute_quality",
+]
+SINDY_KEYS = [
+    "method", "library", "degree", "n_freq", "optimizer", "threshold", "divergence_free",
+]
 
 
-def _parse_roi(s: str):
-    parts = [int(x) for x in s.split(",")]
-    if len(parts) != 4:
-        raise argparse.ArgumentTypeError("--roi must be x0,y0,x1,y1")
-    return tuple(parts)
+class JobError(RuntimeError):
+    """A single job failed; the batch continues with the next one."""
 
 
-def _process_one(
-    video_file: str,
-    roi,
-    calib_px: float,
-    calib_m: float,
-    flow_cfg: optical_flow.FlowConfig,
-    sindy_cfg: sindy_core.SINDyConfig,
-    export_dir: str,
-    formats: list[str],
-    mmap_dir: str,
-    verbose: bool = True,
-) -> dict:
-    meters_per_pixel = calib_m / calib_px
-    os.makedirs(mmap_dir, exist_ok=True)
-    mmap_paths = {
-        "u": os.path.abspath(os.path.join(mmap_dir, "u.dat")),
-        "v": os.path.abspath(os.path.join(mmap_dir, "v.dat")),
-        "frames": os.path.abspath(os.path.join(mmap_dir, "frames.dat")),
+def _parse_roi(s: str) -> list[int]:
+    try:
+        parts = [int(round(float(x))) for x in s.split(",")]
+    except ValueError:
+        parts = []
+    if len(parts) != 4 or parts[2] <= parts[0] or parts[3] <= parts[1]:
+        raise argparse.ArgumentTypeError("--roi must be x1,y1,x2,y2 with x2>x1 and y2>y1")
+    return parts
+
+
+def _parse_formats(raw: Any) -> list[str]:
+    """Accept "csv,pdf" or ["csv", "pdf"]; validate and de-duplicate."""
+    items = raw if isinstance(raw, (list, tuple)) else str(raw or "").split(",")
+    out: list[str] = []
+    for item in items:
+        name = str(item).strip().lower()
+        if not name:
+            continue
+        name = FORMAT_ALIASES.get(name, name)
+        if name not in FORMATS:
+            raise JobError(f"unknown export format {item!r} (choose from {', '.join(FORMATS)})")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _json_safe(obj: Any) -> Any:
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover
+        np = None
+    if isinstance(obj, dict):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if np is not None and isinstance(obj, np.generic):
+        return _json_safe(obj.item())
+    if np is not None and isinstance(obj, np.ndarray):
+        return _json_safe(obj.tolist())
+    if isinstance(obj, float) and obj != obj:  # NaN
+        return None
+    return obj
+
+
+def run_job(job: dict[str, Any], work_dir: Optional[str] = None) -> dict[str, Any]:
+    """Run one clip through the app's pipeline and write its exports.
+
+    ``job`` keys: ``video`` or ``wake``; ``roi`` (optional, default full frame);
+    ``calib_px`` and ``calib_m`` (required unless ``wake``); ``preset``;
+    ``optical_flow`` and ``sindy`` dicts; ``predict`` and ``free_rollout``;
+    ``formats``; ``export_dir``; ``project`` (save a .trsindy, default True).
+    """
+    from .bridge import SindySession
+
+    t0 = time.time()
+    export_dir = os.path.abspath(str(job.get("export_dir") or "./output"))
+    formats = _parse_formats(job.get("formats", "csv,json,pdf"))
+    sess = SindySession(temp_dir=work_dir) if work_dir else SindySession()
+
+    def _progress(ev: dict[str, Any]) -> None:
+        if ev.get("event") == "progress":
+            log.debug("[%s] %s/%s %s", ev.get("job"), ev.get("current"), ev.get("total"),
+                      ev.get("stage", ""))
+
+    sess.set_emitter(_progress)
+    try:
+        if job.get("wake"):
+            info = sess.dispatch("load_wake_handoff", {"path": str(job["wake"])})
+            video = sess.video_file
+            log.info("Wake handoff from %s: %s", info.get("source", "Gathi Track"), video)
+        else:
+            video = str(job.get("video") or "")
+            if not os.path.isfile(video):
+                raise JobError(f"video not found: {video!r}")
+            if job.get("calib_px") is None or job.get("calib_m") is None:
+                raise JobError("calib_px and calib_m are required (pixel length and metres)")
+            sess.dispatch("open_video", {"path": video})
+            cal: dict[str, Any] = {
+                "calib_px": float(job["calib_px"]),
+                "calib_m": float(job["calib_m"]),
+            }
+            if job.get("roi") is not None:
+                roi = job["roi"]
+                cal["roi_box"] = _parse_roi(roi) if isinstance(roi, str) else [int(v) for v in roi]
+            sess.dispatch("set_roi_calibration", cal)
+
+        if job.get("preset"):
+            sess.dispatch("load_preset", {"name": str(job["preset"])})
+        flow_over = {k: v for k, v in dict(job.get("optical_flow") or {}).items() if v is not None}
+        sindy_over = {k: v for k, v in dict(job.get("sindy") or {}).items() if v is not None}
+        bad = sorted(set(flow_over) - set(FLOW_KEYS)) + sorted(set(sindy_over) - set(SINDY_KEYS))
+        if bad:
+            raise JobError(f"unknown setting(s): {', '.join(bad)}")
+        sess.flow_cfg.update(flow_over)
+        sess.sindy_cfg.update(sindy_over)
+        if sess.flow_cfg.get("backend") not in BACKENDS:
+            raise JobError(f"unknown optical-flow backend {sess.flow_cfg.get('backend')!r}")
+        if sess.sindy_cfg.get("method", "classical") not in SINDY_METHODS:
+            raise JobError(f"unknown SINDy method {sess.sindy_cfg.get('method')!r}")
+
+        os.makedirs(export_dir, exist_ok=True)
+        log.info("Optical flow (%s) on %s, ROI %s, %.6g m/px",
+                 sess.flow_cfg["backend"], os.path.basename(str(video)), sess.roi_box,
+                 sess.meters_per_pixel)
+        of = sess.dispatch("run_optical_flow", {"config": dict(sess.flow_cfg)})
+        log.info("  %d frames, mean |V| %.4g m/s, max %.4g m/s",
+                 of["frames"], of["mean_speed"], of["max_speed"])
+
+        log.info("SINDy %s / %s / %s, threshold %g", sess.sindy_cfg.get("method", "classical"),
+                 sess.sindy_cfg.get("library"), sess.sindy_cfg.get("optimizer"),
+                 float(sess.sindy_cfg.get("threshold", 0.07)))
+        sindy = sess.dispatch("run_sindy", {"config": dict(sess.sindy_cfg)})
+        log.info("  %d active terms", sindy.get("n_terms", 0))
+        for eq in sindy.get("equations", []):
+            log.info("  %s", eq)
+
+        prediction: dict[str, Any] = {}
+        if job.get("predict", True):
+            prediction = sess.dispatch(
+                "run_prediction", {"free_rollout": bool(job.get("free_rollout", False))}
+            )
+            overall = prediction.get("overall", {})
+            log.info("  prediction RMSE %.4g m/s%s", float(overall.get("rmse", float("nan"))),
+                     " (free rollout)" if prediction.get("free_rollout") else "")
+            if prediction.get("diverged"):
+                log.warning("  free rollout diverged")
+
+        rel: dict[str, Any] = {}
+        if job.get("uq"):
+            uq = job["uq"] if isinstance(job["uq"], dict) else {}
+            log.info("Uncertainty & OOD: %d-member ensemble, %.0f%% training frames",
+                     int(uq.get("n_models", 8)), 100 * float(uq.get("train_fraction", 0.7)))
+            rel = sess.dispatch("run_reliability", dict(uq))
+            log.info("  %s", rel.get("summary", ""))
+            uq_dir = os.path.join(export_dir, "uncertainty")
+            os.makedirs(uq_dir, exist_ok=True)
+            for key, name in (("timeline_png", "uq_timeline.png"), ("coefficients_png", "uq_coefficients.png"),
+                              ("ood_png", "ood_timeline.png"), ("maps_png", "uq_ood_maps.png")):
+                if rel.get(key) and os.path.exists(rel[key]):
+                    shutil.copyfile(rel[key], os.path.join(uq_dir, name))
+            with open(os.path.join(uq_dir, "reliability.json"), "w", encoding="utf-8") as fh:
+                json.dump(_json_safe({k: v for k, v in rel.items() if not k.endswith("_png")}), fh, indent=2)
+
+        written: dict[str, str] = {}
+        failed: dict[str, str] = {}
+        for fmt in formats:
+            kind, name = FORMATS[fmt]
+            out_path = os.path.join(export_dir, name)
+            try:
+                sess.dispatch("export_data", {"kind": kind, "path": out_path})
+                written[fmt] = out_path
+            except Exception as exc:  # keep the other formats
+                failed[fmt] = str(exc)
+                log.error("  %s export failed: %s", fmt, exc)
+
+        project_path = ""
+        if job.get("project", True):
+            project_path = os.path.join(export_dir, "project.trsindy")
+            sess.dispatch("save_project", {"path": project_path, "bundle_mmaps": True})
+
+        summary = {
+            "video": video,
+            "status": "ok" if not failed else "partial",
+            "export_dir": export_dir,
+            "roi_box": sess.roi_box,
+            "meters_per_pixel": sess.meters_per_pixel,
+            "optical_flow": {
+                "config": dict(sess.flow_cfg),
+                "frames": of.get("frames"),
+                "fps": of.get("fps"),
+                "mean_speed": of.get("mean_speed"),
+                "max_speed": of.get("max_speed"),
+            },
+            "sindy": {
+                "config": dict(sess.sindy_cfg),
+                "n_terms": sindy.get("n_terms"),
+                "equations": sindy.get("equations", []),
+            },
+            "prediction": {
+                "free_rollout": prediction.get("free_rollout"),
+                "diverged": prediction.get("diverged"),
+                "metrics": prediction.get("overall", {}),
+            },
+            "uncertainty": {
+                "summary": rel.get("summary"),
+                "coverage": rel.get("coverage"),
+                "n_robust_terms": rel.get("n_robust_terms"),
+                "ood_flagged_frames": (rel.get("ood") or {}).get("flagged_frames"),
+            } if rel else None,
+            "exports": written,
+            "export_errors": failed,
+            "project": project_path,
+            "seconds": round(time.time() - t0, 1),
+        }
+        summary = _json_safe(summary)
+        with open(os.path.join(export_dir, "summary.json"), "w", encoding="utf-8") as fh:
+            json.dump(summary, fh, indent=2)
+        log.info("Wrote %s to %s", ", ".join(written) or "no exports", export_dir)
+        return summary
+    finally:
+        sess.close()
+
+
+# ---------------------------------------------------------------------------
+#  Sub-commands
+# ---------------------------------------------------------------------------
+def _job_from_args(args, video: Optional[str], export_dir: str) -> dict[str, Any]:
+    flow = {
+        "backend": args.backend,
+        "multiscale": args.multiscale,
+        "multiscale_levels": args.multiscale_levels,
+        "temporal_smoothing": args.temporal_smoothing,
+        "temporal_alpha": args.temporal_alpha,
+        "temporal_window": args.temporal_window,
+        "enable_gauss": args.gauss,
+        "gauss_ksize": args.gauss_ksize,
+        "gauss_sigma": args.gauss_sigma,
+        "enable_nlm": args.nlm,
+        "nlm_h": args.nlm_h,
+        "compute_quality": args.quality,
     }
-    for p in mmap_paths.values():
-        if os.path.exists(p):
-            os.remove(p)
-
-    def pcb(i, n, stage):
-        if verbose and i % max(1, n // 20) == 0:
-            log.info("[%s] %d/%d", stage, i, n)
-
-    of_meta = optical_flow.process_video(
-        video_file, roi, meters_per_pixel, flow_cfg, mmap_paths, progress_cb=pcb
-    )
-    n, h, w = of_meta["frames"], of_meta["roi_h"], of_meta["roi_w"]
-    u_mmap = np.memmap(mmap_paths["u"], np.float32, mode="r", shape=(n, h, w))
-    v_mmap = np.memmap(mmap_paths["v"], np.float32, mode="r", shape=(n, h, w))
-    frame_mmap = np.memmap(mmap_paths["frames"], np.uint8, mode="r", shape=(n, h, w))
-
-    X, Xdot, names = sindy_core.build_sindy_dataset(u_mmap, v_mmap, 1.0 / of_meta["FPS"])
-    fit = sindy_core.fit_sindy(
-        X, Xdot, 1.0 / of_meta["FPS"], sindy_cfg, feature_names=names, progress_cb=pcb
-    )
-    pred = sindy_core.predict_sindy(fit["model"], X, progress_cb=pcb)
-    pred_field = np.zeros((n, h, w, 2), np.float32)
-    for f in range(n):
-        seg = pred[f * h * w : (f + 1) * h * w]
-        pred_field[f, ..., 0] = gaussian_filter(seg[:, 0].reshape(h, w), 0.8)
-        pred_field[f, ..., 1] = gaussian_filter(seg[:, 1].reshape(h, w), 0.8)
-
-    os.makedirs(export_dir, exist_ok=True)
-    project_state = {
-        "video_file": video_file,
-        "roi_box": list(roi),
-        "calibration_px": calib_px,
-        "calibration_m": calib_m,
-        "meters_per_pixel": meters_per_pixel,
-        "optical_flow": vars(flow_cfg),
-        "sindy": vars(sindy_cfg),
+    sindy = {
+        "method": args.method,
+        "library": args.library,
+        "degree": args.degree,
+        "n_freq": args.n_freq,
+        "optimizer": args.optimizer,
+        "threshold": args.threshold,
+        "divergence_free": args.divergence_free,
     }
-    metadata = export.build_metadata(project_state, of_meta, fit)
+    job: dict[str, Any] = {
+        "optical_flow": flow,
+        "sindy": sindy,
+        "preset": args.preset,
+        "formats": args.formats,
+        "export_dir": export_dir,
+        "predict": not args.no_predict,
+        "free_rollout": args.free_rollout,
+        "project": not args.no_project,
+    }
+    if args.uq:
+        job["uq"] = {"n_models": args.uq_models, "train_fraction": args.uq_train_fraction}
+    if args.wake:
+        job["wake"] = args.wake
+    else:
+        job["video"] = video
+        job["roi"] = args.roi
+        job["calib_px"] = args.calib_px
+        job["calib_m"] = args.calib_m
+    return job
 
-    written = []
-    for fmt in formats:
-        fmt = fmt.lower()
+
+def _expand_videos(patterns: list[str]) -> list[str]:
+    out: list[str] = []
+    for pat in patterns:
+        hits = sorted(glob.glob(pat)) if any(c in pat for c in "*?[") else [pat]
+        out.extend(h for h in hits if h not in out)
+    return out
+
+
+def _run_many(jobs: list[dict[str, Any]], output: Optional[str]) -> int:
+    """Run jobs in order; a failed job is reported and the rest continue.
+
+    Exit code: 0 all ok, 2 some jobs failed or had export errors, 1 all failed.
+    """
+    results: list[dict[str, Any]] = []
+    for i, job in enumerate(jobs, 1):
+        label = job.get("video") or job.get("wake") or f"job {i}"
+        log.info("=== Job %d/%d: %s ===", i, len(jobs), label)
         try:
-            if fmt == "csv":
-                export.export_csv(
-                    os.path.join(export_dir, "csv"), u_mmap, v_mmap, pred_field, progress_cb=pcb
-                )
-                written.append("csv")
-            elif fmt == "hdf5":
-                export.export_hdf5(
-                    os.path.join(export_dir, "result.h5"),
-                    u_mmap,
-                    v_mmap,
-                    frame_mmap,
-                    pred_field,
-                    metadata,
-                )
-                written.append("hdf5")
-            elif fmt == "netcdf":
-                export.export_netcdf(
-                    os.path.join(export_dir, "result.nc"), u_mmap, v_mmap, pred_field, metadata
-                )
-                written.append("netcdf")
-            elif fmt == "parquet":
-                export.export_parquet(
-                    os.path.join(export_dir, "result.parquet"),
-                    u_mmap,
-                    v_mmap,
-                    pred_field,
-                    progress_cb=pcb,
-                )
-                written.append("parquet")
-            elif fmt == "json":
-                export.export_metadata(os.path.join(export_dir, "metadata.json"), metadata)
-                written.append("json")
-            elif fmt == "pdf":
-                export.export_pdf_report(
-                    os.path.join(export_dir, "report.pdf"), u_mmap, v_mmap, pred_field, metadata
-                )
-                written.append("pdf")
-            elif fmt == "images":
-                export.export_image_sequence(
-                    os.path.join(export_dir, "frames"), frame_mmap, progress_cb=pcb
-                )
-                written.append("images")
-            else:
-                log.warning("unknown format: %s", fmt)
-        except Exception as e:
-            log.error("%s export failed: %s", fmt, e)
-
-    # analysis summary
-    metrics = analysis.error_metrics(
-        np.asarray(u_mmap), np.asarray(v_mmap), pred_field[..., 0], pred_field[..., 1]
-    )
-    log.info("Error metrics:")
-    for k, v in metrics.items():
-        log.info("  %s: %.5g", k, v)
-
-    proj_path = os.path.join(export_dir, "project" + project.PROJECT_EXT)
-    project.save_project(proj_path, project_state, mmap_paths, bundle_mmaps=True)
-    log.info("Project saved: %s", proj_path)
-    log.info("Exports: %s", ", ".join(written))
-    return {"metrics": metrics, "exports": written, "project": proj_path}
+            results.append(run_job(job))
+        except Exception as exc:
+            log.error("Job %d failed: %s", i, exc)
+            results.append({"video": label, "status": "failed", "error": str(exc)})
+    n_ok = sum(r.get("status") == "ok" for r in results)
+    n_part = sum(r.get("status") == "partial" for r in results)
+    n_fail = sum(r.get("status") == "failed" for r in results)
+    if len(jobs) > 1:
+        log.info("Done: %d ok, %d with export errors, %d failed", n_ok, n_part, n_fail)
+    if output:
+        with open(output, "w", encoding="utf-8") as fh:
+            json.dump(_json_safe(results), fh, indent=2)
+        log.info("Results written to %s", output)
+    if n_fail == 0 and n_part == 0:
+        return 0
+    return 2 if n_ok + n_part else 1
 
 
-def _build_flow_cfg(args) -> optical_flow.FlowConfig:
-    return optical_flow.FlowConfig(
-        backend=args.backend,
-        multiscale=args.multiscale,
-        multiscale_levels=args.multiscale_levels,
-        temporal_smoothing=args.temporal_smoothing,
-        temporal_alpha=args.temporal_alpha,
-        temporal_window=args.temporal_window,
-        enable_gauss=args.gauss,
-        gauss_ksize=args.gauss_ksize,
-        gauss_sigma=args.gauss_sigma,
-        enable_nlm=args.nlm,
-        nlm_h=args.nlm_h,
-        compute_quality=args.quality,
-    )
+def cmd_process(args) -> int:
+    try:
+        _parse_formats(args.formats)
+    except JobError as exc:
+        raise SystemExit(f"{PROG}: {exc}") from None
+    if args.wake:
+        if args.videos:
+            raise SystemExit(f"{PROG}: give either --wake or video files, not both")
+        return _run_many([_job_from_args(args, None, args.export_dir)], args.output)
+    if not args.videos:
+        raise SystemExit(f"{PROG}: no video given (or use --wake FILE)")
+    if args.calib_px is None or args.calib_m is None:
+        raise SystemExit(f"{PROG}: --calib-px and --calib-m are required")
+    videos = _expand_videos(args.videos)
+    if not videos:
+        raise SystemExit(f"{PROG}: no files match {' '.join(args.videos)}")
+    jobs = []
+    for v in videos:
+        out = args.export_dir
+        if len(videos) > 1:
+            out = os.path.join(args.export_dir, os.path.splitext(os.path.basename(v))[0])
+        jobs.append(_job_from_args(args, v, out))
+    return _run_many(jobs, args.output)
 
 
-def _build_sindy_cfg(args) -> sindy_core.SINDyConfig:
-    return sindy_core.SINDyConfig(
-        library=args.library,
-        degree=args.degree,
-        n_freq=args.n_freq,
-        optimizer=args.optimizer,
-        threshold=args.threshold,
-        divergence_free=args.divergence_free,
-    )
+def cmd_batch(args) -> int:
+    with open(args.jobs, encoding="utf-8") as fh:
+        data = json.load(fh)
+    defaults: dict[str, Any] = {}
+    if isinstance(data, dict):
+        defaults = dict(data.get("defaults") or {})
+        data = data.get("jobs", [])
+    if not isinstance(data, list) or not data:
+        raise SystemExit(f"{PROG}: {args.jobs} must hold a list of jobs (or {{'jobs': [...]}})")
+    base = os.path.dirname(os.path.abspath(args.jobs))
+    jobs = []
+    for i, raw in enumerate(data, 1):
+        job = {**defaults, **raw}
+        for key in ("optical_flow", "sindy"):
+            job[key] = {**dict(defaults.get(key) or {}), **dict(raw.get(key) or {})}
+        for key in ("video", "wake"):
+            if job.get(key) and not os.path.isabs(job[key]):
+                job[key] = os.path.join(base, job[key])
+        if not job.get("export_dir"):
+            src = str(job.get("video") or job.get("wake") or "")
+            stem = os.path.splitext(os.path.basename(src))[0]
+            job["export_dir"] = os.path.join("out", stem or f"job_{i}")
+        jobs.append(job)
+    return _run_many(jobs, args.output)
 
 
-def cmd_process(args):
-    flow_cfg = _build_flow_cfg(args)
-    sindy_cfg = _build_sindy_cfg(args)
-    _process_one(
-        args.video,
-        args.roi,
-        args.calib_px,
-        args.calib_m,
-        flow_cfg,
-        sindy_cfg,
-        args.export_dir,
-        [f.strip() for f in args.formats.split(",")],
-        args.mmap_dir,
-    )
+def cmd_presets(args) -> int:
+    from . import project
 
-
-def cmd_batch(args):
-    with open(args.jobs) as f:
-        jobs = json.load(f)
-    results = []
-    for i, job in enumerate(jobs):
-        log.info("=== Job %d/%d: %s ===", i + 1, len(jobs), job.get("video"))
-        flow_cfg = optical_flow.FlowConfig(**job.get("optical_flow", {}))
-        sindy_cfg = sindy_core.SINDyConfig(**job.get("sindy", {}))
-        res = _process_one(
-            job["video"],
-            tuple(job["roi"]),
-            job["calib_px"],
-            job["calib_m"],
-            flow_cfg,
-            sindy_cfg,
-            job.get("export_dir", f"./out/job_{i + 1}"),
-            job.get("formats", "csv,json").split(","),
-            job.get("mmap_dir", "./velocity_mmaps"),
-        )
-        results.append(res)
-    if args.output:
-        with open(args.output, "w") as f:
-            json.dump(results, f, indent=2, default=str)
-
-
-def cmd_presets(args):
     project.install_builtin_presets()
     if args.action == "list":
         for name in project.list_presets():
             print(name)
-    elif args.action == "show":
-        p = project.load_preset(args.name)
-        print(json.dumps(p.to_dict(), indent=2))
+        return 0
+    if not args.name:
+        raise SystemExit(f"{PROG}: presets {args.action} needs a preset name")
+    if args.action == "show":
+        print(json.dumps(project.load_preset(args.name).to_dict(), indent=2))
     elif args.action == "delete":
         project.delete_preset(args.name)
         log.info("deleted %s", args.name)
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     from . import __version__ as _v
 
-    p = argparse.ArgumentParser(prog="tr-sindy", description="TR-SINDy batch CLI")
-    p.add_argument("--version", action="version", version=f"tr-sindy {_v}")
-    p.add_argument("-v", "--verbose", action="store_true", help="enable debug logging")
+    p = argparse.ArgumentParser(
+        prog=PROG,
+        description="Drishti Vision batch processing: optical flow, SINDy and exports "
+        "without the GUI, using the same engine as the app.",
+    )
+    p.add_argument("--version", action="version", version=f"{PROG} (Drishti Vision core) {_v}")
+    p.add_argument("-v", "--verbose", action="store_true", help="show progress and debug logging")
     sub = p.add_subparsers(dest="command", required=True)
 
-    pp = sub.add_parser("process", help="process a single video")
-    pp.add_argument("video")
-    pp.add_argument("--roi", type=_parse_roi, required=True)
-    pp.add_argument("--calib-px", type=float, required=True)
-    pp.add_argument("--calib-m", type=float, required=True)
-    pp.add_argument("--backend", default="farneback", choices=optical_flow.available_backends())
-    pp.add_argument("--multiscale", action="store_true")
-    pp.add_argument("--multiscale-levels", type=int, default=3)
-    pp.add_argument("--temporal-smoothing", default="none", choices=["none", "ema", "moving"])
-    pp.add_argument("--temporal-alpha", type=float, default=0.6)
-    pp.add_argument("--temporal-window", type=int, default=3)
-    pp.add_argument("--gauss", action="store_true")
-    pp.add_argument("--gauss-ksize", type=int, default=5)
-    pp.add_argument("--gauss-sigma", type=float, default=1.3)
-    pp.add_argument("--nlm", action="store_true")
-    pp.add_argument("--nlm-h", type=float, default=10.0)
-    pp.add_argument("--quality", action="store_true")
-    pp.add_argument(
-        "--library",
-        default="polynomial",
-        choices=["polynomial", "fourier", "combined", "custom", "trig"],
+    pp = sub.add_parser(
+        "process",
+        help="process one or more videos with the same settings",
+        description="Process one or more videos (globs allowed). With several videos each "
+        "gets its own folder under --export-dir.",
     )
-    pp.add_argument("--degree", type=int, default=3)
-    pp.add_argument("--n-freq", type=int, default=1)
-    pp.add_argument(
-        "--optimizer", default="stlsq", choices=["stlsq", "sr3", "frols", "constrained_sr3"]
-    )
-    pp.add_argument("--threshold", type=float, default=0.07)
-    pp.add_argument("--divergence-free", action="store_true")
-    pp.add_argument("--export-dir", default="./output")
-    pp.add_argument("--formats", default="csv,json,pdf")
-    pp.add_argument("--mmap-dir", default="./velocity_mmaps")
+    pp.add_argument("videos", nargs="*", help="video file(s) or glob pattern(s)")
+    pp.add_argument("--wake", metavar="FILE",
+                    help="Gathi Track .trwake.json (sets video, ROI and scale)")
+    pp.add_argument("--roi", type=_parse_roi,
+                    help="x1,y1,x2,y2 in video pixels (default: full frame)")
+    pp.add_argument("--calib-px", type=float, help="reference length in pixels")
+    pp.add_argument("--calib-m", type=float, help="the same length in metres")
+    pp.add_argument("--preset", help="apply a saved preset first (see 'presets list')")
+    g = pp.add_argument_group("optical flow (overrides the preset)")
+    g.add_argument("--backend", choices=BACKENDS)
+    g.add_argument("--multiscale", action="store_true", default=None)
+    g.add_argument("--multiscale-levels", type=int)
+    g.add_argument("--temporal-smoothing", choices=["none", "ema", "moving"])
+    g.add_argument("--temporal-alpha", type=float)
+    g.add_argument("--temporal-window", type=int)
+    g.add_argument("--gauss", action="store_true", default=None)
+    g.add_argument("--gauss-ksize", type=int)
+    g.add_argument("--gauss-sigma", type=float)
+    g.add_argument("--nlm", action="store_true", default=None)
+    g.add_argument("--nlm-h", type=float)
+    g.add_argument("--quality", action="store_true", default=None,
+                   help="forward-backward quality check")
+    g = pp.add_argument_group("SINDy (overrides the preset)")
+    g.add_argument("--method", choices=SINDY_METHODS)
+    g.add_argument("--library", choices=LIBRARIES)
+    g.add_argument("--degree", type=int)
+    g.add_argument("--n-freq", type=int)
+    g.add_argument("--optimizer", choices=OPTIMIZERS)
+    g.add_argument("--threshold", type=float)
+    g.add_argument("--divergence-free", action="store_true", default=None)
+    g.add_argument("--free-rollout", action="store_true", help="predict from the first frame only")
+    g.add_argument("--no-predict", action="store_true", help="fit only, skip prediction")
+    g = pp.add_argument_group("uncertainty & out-of-distribution")
+    g.add_argument("--uq", action="store_true",
+                   help="ensemble UQ (calibrated 95%% band) and OOD check; plots in <export-dir>/uncertainty/")
+    g.add_argument("--uq-models", type=int, default=8, help="ensemble members (default 8)")
+    g.add_argument("--uq-train-fraction", type=float, default=0.7,
+                   help="share of frames used for training; the rest test coverage and OOD (default 0.7)")
+    g = pp.add_argument_group("output")
+    g.add_argument("--export-dir", default="./output")
+    g.add_argument("--formats", default="csv,json,pdf",
+                   help=f"comma list from: {', '.join(FORMATS)} (default csv,json,pdf)")
+    g.add_argument("--no-project", action="store_true", help="do not save project.trsindy")
+    g.add_argument("--output", help="also write all job summaries to this JSON file")
     pp.set_defaults(func=cmd_process)
 
-    bp = sub.add_parser("batch", help="process multiple jobs from a JSON file")
+    bp = sub.add_parser(
+        "batch",
+        help="process many videos with per-video settings from a JSON job file",
+        description="Job file: a list of jobs, or {'defaults': {...}, 'jobs': [...]}. Job keys: "
+        "video | wake, roi, calib_px, calib_m, preset, optical_flow {}, sindy {}, formats, "
+        "export_dir, free_rollout, predict, project, uq (true or {n_models, train_fraction}). Relative paths are resolved against "
+        "the job file.",
+    )
     bp.add_argument("jobs")
-    bp.add_argument("--output", help="optional results JSON")
+    bp.add_argument("--output", help="write all job summaries to this JSON file")
     bp.set_defaults(func=cmd_batch)
 
-    pr = sub.add_parser("presets", help="manage parameter presets")
+    pr = sub.add_parser("presets", help="list, show or delete parameter presets")
     pr.add_argument("action", choices=["list", "show", "delete"])
     pr.add_argument("name", nargs="?")
     pr.set_defaults(func=cmd_presets)
@@ -299,8 +520,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     configure_cli_logging(verbose=getattr(args, "verbose", False))
-    args.func(args)
-    return 0
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        log.error("interrupted")
+        return 130
+    except (JobError, OSError, ValueError) as exc:  # user errors: no traceback
+        if getattr(args, "verbose", False):
+            log.exception("%s", exc)
+        else:
+            log.error("%s", exc)
+        return 1
 
 
 if __name__ == "__main__":

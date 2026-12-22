@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${TR_VERSION:-3.0.0}"
+VERSION="${TR_VERSION:-3.0.3}"
 LINUX_DIR="$ROOT/build/linux"
 APPDIR="$ROOT/build/AppDir"
 OUT_APPIMAGE="$ROOT/build/DrishtiVision-${VERSION}-x86_64.AppImage"
@@ -65,6 +65,19 @@ cv2.imwrite('$APPDIR/drishti-vision.png', resized)
 cat > "$APPDIR/AppRun" << 'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
+# Command-line mode: "DrishtiVision-*.AppImage cli <args>", or call the
+# AppImage through a symlink named drishti-cli.
+run_cli() {
+  PYTHONPATH="$HERE/usr/bin/backend" PYTHONNOUSERSITE=1 \
+    exec "$HERE/usr/bin/python/bin/python3" -m tr_sindy_app.cli "$@"
+}
+case "$(basename "${ARGV0:-$0}")" in
+  drishti-cli*) run_cli "$@" ;;
+esac
+if [ "$1" = "cli" ] || [ "$1" = "--cli" ]; then
+  shift
+  run_cli "$@"
+fi
 exec "$HERE/usr/bin/DrishtiVision.x86_64" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
@@ -84,6 +97,9 @@ echo "==> Verifying bundled Python bridge in isolated environment..."
 printf '{"id":1,"method":"ping","params":{}}\n{"id":2,"method":"shutdown","params":{}}\n' | \
   env -i PATH=/usr/bin:/bin HOME="$HOME" PYTHONPATH="$APPDIR/usr/bin/backend" \
   "$APPDIR/usr/bin/python/bin/python3" -u -m tr_sindy_app.bridge
+
+echo "==> Verifying bundled drishti-cli..."
+env -i PATH=/usr/bin:/bin HOME="$HOME" "$APPDIR/AppRun" cli --version
 
 echo "==> Building AppImage..."
 rm -f "${OUT_APPIMAGE}.tmp"
