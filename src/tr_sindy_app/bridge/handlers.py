@@ -23,32 +23,43 @@ DEFAULT_SETTINGS = {
     "auto_save": True,
 }
 
+def _deeponet_sensor_idx(h: int, w: int, n_sensors: int) -> np.ndarray:
+    """Flat indices of ~n_sensors sensors on an even 2D lattice over an h x w grid."""
+    n_sensors = max(1, min(int(n_sensors), h * w))
+    ny = max(1, int(round(np.sqrt(n_sensors * h / max(w, 1)))))
+    nx = max(1, int(np.ceil(n_sensors / ny)))
+    ys = np.linspace(0, h - 1, min(ny, h)).round().astype(int)
+    xs = np.linspace(0, w - 1, min(nx, w)).round().astype(int)
+    idx = (ys[:, None] * w + xs[None, :]).ravel()
+    return np.unique(idx)[:n_sensors]
+
+
 ML_MODEL_SPECS: list[dict[str, Any]] = [
     {
         "key": "pinn",
         "name": "PINN (Navier-Stokes)",
         "requires_torch": True,
-        "description": "Physics-Informed Neural Network enforcing 2D incompressible Navier-Stokes residuals.",
+        "description": "Physics-Informed Neural Network fitted to the optical-flow field under the non-dimensional 2D incompressible Navier-Stokes equations (Re = U·L/ν from the calibrated field of view). ν in m²/s: air 1.5e-5, water 1.0e-6. Lambda pde sets how strongly the physics smooths the measured field.",
         "params": {
-            "hidden": 32,
-            "layers": 3,
-            "nu": 0.001,
+            "hidden": 64,
+            "layers": 4,
+            "nu": 1.5e-5,
             "lr": 0.002,
-            "steps": 50,
+            "steps": 1500,
             "lambda_data": 1.0,
             "lambda_pde": 0.1,
-            "n_samples": 256,
+            "n_samples": 16384,
         },
     },
     {
         "key": "ae_sindy",
         "name": "Autoencoder-SINDy",
         "requires_torch": True,
-        "description": "Nonlinear autoencoder compressing flow snapshots into a latent SINDy dynamical system.",
+        "description": "Nonlinear autoencoder compressing flow snapshots into a latent SINDy dynamical system; the comparison is a free latent rollout from the first frame.",
         "params": {
             "latent_dim": 4,
             "hidden": 48,
-            "epochs": 40,
+            "epochs": 1500,
             "lr": 0.002,
             "threshold": 0.05,
             "poly_order": 2,
@@ -63,7 +74,7 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
             "modes": 6,
             "width": 16,
             "n_layers": 2,
-            "epochs": 20,
+            "epochs": 60,
             "lr": 0.003,
             "batch_size": 4,
         },
@@ -72,24 +83,24 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
         "key": "deeponet",
         "name": "DeepONet",
         "requires_torch": True,
-        "description": "Branch-trunk operator network mapping sensor readings to queried velocity fields.",
+        "description": "Branch-trunk operator network reconstructing the full velocity field from sparse (u, v) sensor readings.",
         "params": {
-            "n_sensors": 32,
-            "hidden": 32,
+            "n_sensors": 64,
+            "hidden": 64,
             "epochs": 30,
             "lr": 0.002,
-            "batch_size": 32,
+            "batch_size": 4096,
         },
     },
     {
         "key": "convlstm",
         "name": "ConvLSTM Sequence",
         "requires_torch": True,
-        "description": "Spatiotemporal convolutional LSTM forecasting multi-frame velocity sequences.",
+        "description": "Spatiotemporal convolutional LSTM forecasting the next velocity field (predicts the change from the current frame).",
         "params": {
-            "hidden": 12,
+            "hidden": 16,
             "kernel": 3,
-            "epochs": 15,
+            "epochs": 60,
             "lr": 0.003,
             "horizon": 1,
         },
@@ -101,9 +112,9 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
         "description": "Variational Autoencoder for generative flow-field reconstruction and sampling.",
         "params": {
             "latent_dim": 8,
-            "hidden": 48,
+            "hidden": 128,
             "beta": 1.0,
-            "epochs": 40,
+            "epochs": 400,
             "lr": 0.002,
             "batch_size": 8,
         },
@@ -112,7 +123,7 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
         "key": "ensemble",
         "name": "Ensemble Uncertainty",
         "requires_torch": False,
-        "description": "Bagged SINDy / flow ensemble quantifying epistemic prediction uncertainty.",
+        "description": "SINDy ensemble bagged over whole frames (block bootstrap). Reported σ combines the spread between members with a model-error term calibrated on other frames; the summary shows how often the true error falls within 2σ.",
         "params": {
             "n_models": 5,
             "threshold": 0.07,
@@ -125,8 +136,8 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
         "description": "Generative Adversarial Network synthesizing realistic flow snapshots.",
         "params": {
             "noise_dim": 16,
-            "hidden": 48,
-            "epochs": 40,
+            "hidden": 128,
+            "epochs": 400,
             "lr": 0.0005,
             "batch_size": 8,
         },
@@ -1549,10 +1560,10 @@ class SindySession:
         ) -> tuple[np.ndarray, np.ndarray, list[int]]:
             """Build a memory-bounded, aspect-preserving Eulerian working grid."""
             n_tot, h0, w0 = u_mm.shape
-            if n_tot > max_frames:
-                f_idx = np.linspace(0, n_tot - 1, max_frames, dtype=int).tolist()
-            else:
-                f_idx = list(range(n_tot))
+            # Uniform integer stride so temporal models (FNO, ConvLSTM,
+            # AE-SINDy) learn one fixed time step that inference can reproduce.
+            stride = max(1, int(np.ceil((n_tot - 1) / max(max_frames - 1, 1)))) if n_tot > max_frames else 1
+            f_idx = list(range(0, n_tot, stride))[:max_frames]
             scale = min(1.0, float(max_side) / float(max(h0, w0, 1)))
             gw = max(4, int(round(w0 * scale)))
             gh = max(4, int(round(h0 * scale)))
@@ -1616,13 +1627,26 @@ class SindySession:
             if model_key == "ensemble":
                 n_models = max(2, int(mparams.get("n_models", 5)))
                 thresh = float(mparams.get("threshold", 0.07))
-                X, Xdot, names, dt = self._ensure_sindy_dataset(max_samples=20000)
-                if X.shape[0] > 20000:
-                    rng_sub = np.random.default_rng(42)
-                    sub_i = rng_sub.choice(X.shape[0], size=20000, replace=False)
-                    X_ens, Xdot_ens = X[sub_i], Xdot[sub_i]
-                else:
-                    X_ens, Xdot_ens = X, Xdot
+                _, _, names, dt = self._ensure_sindy_dataset(max_samples=20000)
+                # Rows per frame, so the bootstrap can resample whole frames
+                # (block bootstrap). Pixels of one frame are strongly
+                # correlated; resampling single rows made every ensemble member
+                # nearly identical and the reported uncertainty ~0.
+                dx_e = float(self.meters_per_pixel)
+                per_f = max(64, 20000 // max(n, 1))
+                rng_rows = np.random.default_rng(42)
+                frame_rows: list[tuple[np.ndarray, np.ndarray]] = []
+                for f_e in range(n):
+                    Xf_e, Xdf_e = self._frame_features(u_mm, v_mm, f_e, dt, dx=dx_e, dy=dx_e)
+                    ok_e = np.all(np.isfinite(Xf_e), axis=1) & np.all(np.isfinite(Xdf_e), axis=1)
+                    Xf_e, Xdf_e = Xf_e[ok_e], Xdf_e[ok_e]
+                    if Xf_e.shape[0] > per_f:
+                        sel_e = rng_rows.choice(Xf_e.shape[0], size=per_f, replace=False)
+                        Xf_e, Xdf_e = Xf_e[sel_e], Xdf_e[sel_e]
+                    if Xf_e.shape[0]:
+                        frame_rows.append((Xf_e.astype(np.float32), Xdf_e.astype(np.float32)))
+                if not frame_rows:
+                    raise RuntimeError("No valid flow samples for the ensemble.")
                 dx = float(self.meters_per_pixel)
                 eval_f = max(1, mid) if n >= 2 else 0
                 Xf_curr, _ = self._frame_features(u_mm, v_mm, eval_f, dt, dx=dx, dy=dx)
@@ -1636,17 +1660,18 @@ class SindySession:
                 u_eval_f = np.asarray(u_mm[eval_f], dtype=np.float32)
                 v_eval_f = np.asarray(v_mm[eval_f], dtype=np.float32)
                 preds = []
-                n_rows = X_ens.shape[0]
+                models_e = []
+                n_fr = len(frame_rows)
                 for idx in range(n_models):
                     if self._cancel_event.is_set():
                         raise RuntimeError("ML job cancelled.")
-                    # True bootstrap bagging so epistemic uncertainty is non-degenerate
                     rng = np.random.default_rng(1000 + idx)
-                    boot_idx = rng.choice(n_rows, size=n_rows, replace=True)
-                    cfg = sindy_core.SINDyConfig(degree=2, threshold=thresh, batch_size=20000)
-                    fit = sindy_core.fit_sindy(
-                        X_ens[boot_idx], Xdot_ens[boot_idx], dt, cfg, feature_names=names, random_state=idx
-                    )
+                    pick = rng.integers(0, n_fr, size=n_fr)
+                    Xb = np.concatenate([frame_rows[k][0] for k in pick], axis=0)
+                    Xdb = np.concatenate([frame_rows[k][1] for k in pick], axis=0)
+                    cfg = sindy_core.SINDyConfig(degree=2, threshold=thresh, batch_size=max(20000, Xb.shape[0]))
+                    fit = sindy_core.fit_sindy(Xb, Xdb, dt, cfg, feature_names=names, random_state=idx)
+                    models_e.append(fit["model"])
                     if Xf_prev is not None:
                         a_prev = sindy_core.predict_sindy(fit["model"], Xf_prev, flip=False).reshape(h, w, 2)
                         a_curr = sindy_core.predict_sindy(fit["model"], Xf_curr, flip=False).reshape(h, w, 2)
@@ -1668,7 +1693,32 @@ class SindySession:
                     )
                 stack = np.stack(preds, axis=0)
                 mean_pred = np.mean(stack, axis=0)
-                std_pred = np.std(stack, axis=0)
+                std_epi = np.std(stack, axis=0)
+                # Bagging only measures parameter (epistemic) spread; the SINDy
+                # model-form error dominates. Calibrate an aleatoric term from
+                # the ensemble-mean one-step error on other frames, per pixel.
+                cal_frames = [f_c for f_c in np.linspace(1, n - 1, min(8, max(n - 1, 1))).astype(int).tolist()
+                              if f_c != eval_f and f_c >= 1]
+                res_sq = []
+                for f_c in cal_frames:
+                    Xc_prev = self._frame_features(u_mm, v_mm, f_c - 1, dt, dx=dx, dy=dx)[0]
+                    Xc_curr = self._frame_features(u_mm, v_mm, f_c, dt, dx=dx, dy=dx)[0]
+                    up_c = np.asarray(u_mm[f_c - 1], dtype=np.float32)
+                    vp_c = np.asarray(v_mm[f_c - 1], dtype=np.float32)
+                    pc = []
+                    for mdl in models_e:
+                        ap = sindy_core.predict_sindy(mdl, Xc_prev, flip=False).reshape(h, w, 2)
+                        ac = sindy_core.predict_sindy(mdl, Xc_curr, flip=False).reshape(h, w, 2)
+                        pc.append(np.stack(sindy_core.integrate_velocity_step(up_c, vp_c, ap, ac, dt), axis=-1))
+                    pm = np.mean(pc, axis=0)
+                    res_sq.append((np.asarray(u_mm[f_c], np.float32) - pm[..., 0]) ** 2
+                                  + (np.asarray(v_mm[f_c], np.float32) - pm[..., 1]) ** 2)
+                if res_sq:
+                    sig_al = np.sqrt(0.5 * np.mean(res_sq, axis=0))
+                    sig_al = np.nan_to_num(sig_al)
+                else:
+                    sig_al = np.zeros((h, w), np.float32)
+                std_pred = np.sqrt(std_epi ** 2 + sig_al[..., None] ** 2)
                 actual_mag = np.hypot(u_eval_f, v_eval_f)
                 pred_mag = np.hypot(mean_pred[..., 0], mean_pred[..., 1])
                 out_png = self._next_png("ml_ensemble")
@@ -1676,6 +1726,9 @@ class SindySession:
                 err = analysis.error_metrics(
                     u_eval_f, v_eval_f, mean_pred[..., 0], mean_pred[..., 1]
                 )
+                sig_mag = np.sqrt(std_pred[..., 0] ** 2 + std_pred[..., 1] ** 2)
+                err_mag = np.hypot(u_eval_f - mean_pred[..., 0], v_eval_f - mean_pred[..., 1])
+                coverage = float(np.mean(err_mag <= 2.0 * sig_mag))
                 self.last_ml_key = "ensemble"
                 self.last_ml_model = None
                 return {
@@ -1684,10 +1737,16 @@ class SindySession:
                         "rmse": float(err["rmse"]),
                         "mean_std": float(np.mean(std_pred)),
                         "max_std": float(np.max(std_pred)),
+                        "coverage_2sigma": coverage,
+                        "epistemic_std": float(np.mean(std_epi)),
                     },
                     "loss_history": [],
                     "plot_png": out_png,
-                    "summary": f"Ensemble ({n_models} models): RMSE={err['rmse']:.4g} m/s, mean σ={float(np.mean(std_pred)):.4g}",
+                    "summary": (
+                        f"Ensemble ({n_models} models, frame bootstrap): RMSE={err['rmse']:.4g} m/s, "
+                        f"mean σ={float(np.mean(std_pred)):.4g} m/s (epistemic {float(np.mean(std_epi)):.2g}), "
+                        f"error within 2σ at {coverage:.0%} of points"
+                    ),
                 }
 
             # All remaining models require PyTorch
@@ -1718,7 +1777,12 @@ class SindySession:
                 64 if model_key in ("pinn", "deeponet")
                 else (48 if model_key == "fno" else (32 if model_key == "convlstm" else 40))
             )
-            u_g, v_g, _ = _working_grid(u_mm, v_mm, max_side=grid_side, max_frames=32)
+            u_g, v_g, f_idx_g = _working_grid(u_mm, v_mm, max_side=grid_side, max_frames=32)
+            extra_metrics: dict[str, float] = {}
+            extra_note = ""
+            stride_g = int(f_idx_g[1] - f_idx_g[0]) if len(f_idx_g) > 1 else 1
+            fps_g = float(self.of_result.get("FPS", 30.0) or 30.0)
+            compare_note = ""
             ng, hg, wg = u_g.shape
             mid_g = ng // 2
             grid_note = f" ({wg}×{hg} working grid)" if (hg != h or wg != w) else ""
@@ -1728,57 +1792,87 @@ class SindySession:
                 import torch
 
                 net = ml_models.PINNFlowNet(
-                    hidden=int(mparams.get("hidden", 32)),
-                    layers=int(mparams.get("layers", 3)),
-                    nu=float(mparams.get("nu", 0.001)),
+                    hidden=int(mparams.get("hidden", 64)),
+                    layers=int(mparams.get("layers", 4)),
+                    nu=float(mparams.get("nu", 1.5e-5)),
                     lr=float(mparams.get("lr", 0.002)),
                     device=device,
                 )
-                n_samp = min(int(mparams.get("n_samples", 256)), ng * hg * wg)
+                # Physical scales: the flow grid has the ROI's pixel size, so the
+                # field of view is (w, h) px x metres-per-pixel; time spans all frames.
+                fps = float(self.of_result.get("FPS", 30.0) or 30.0)
+                n_tot = int(n)
+                net.set_scales(
+                    Lx=w * float(self.meters_per_pixel),
+                    Ly=h * float(self.meters_per_pixel),
+                    T_total=max(n_tot, 1) / fps,
+                )
+                n_samp = min(int(mparams.get("n_samples", 16384)), ng * hg * wg)
                 rng = np.random.default_rng(0)
                 ti = rng.integers(0, ng, size=n_samp)
                 yi = rng.integers(0, hg, size=n_samp)
                 xi = rng.integers(0, wg, size=n_samp)
+                f_arr = np.asarray(f_idx_g, dtype=np.float64)
                 dev = net.device
-                x_t = torch.tensor((xi / max(wg, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
-                y_t = torch.tensor((yi / max(hg, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
-                t_t = torch.tensor((ti / max(ng, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
+                # Cell-centred normalised coordinates; t = frame / total frames,
+                # the same convention the Inference tab uses.
+                x_t = torch.tensor(((xi + 0.5) / wg).reshape(-1, 1), dtype=torch.float32, device=dev)
+                y_t = torch.tensor(((yi + 0.5) / hg).reshape(-1, 1), dtype=torch.float32, device=dev)
+                t_t = torch.tensor((f_arr[ti] / max(n_tot, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
                 u_t = torch.tensor(u_g[ti, yi, xi].reshape(-1, 1), dtype=torch.float32, device=dev)
                 v_t = torch.tensor(v_g[ti, yi, xi].reshape(-1, 1), dtype=torch.float32, device=dev)
-                net.fit(
+                fit_info = net.fit(
                     x_t,
                     y_t,
                     t_t,
                     u_t,
                     v_t,
-                    steps=int(mparams.get("steps", 50)),
+                    steps=int(mparams.get("steps", 1500)),
                     lambda_data=float(mparams.get("lambda_data", 1.0)),
                     lambda_pde=float(mparams.get("lambda_pde", 0.1)),
                     callback=_cb,
                 )
                 yy, xx = np.mgrid[0:hg, 0:wg]
-                qx = torch.tensor((xx / max(wg, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
-                qy = torch.tensor((yy / max(hg, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
-                qt = torch.full((hg * wg, 1), float(mid_g / max(ng, 1)), dtype=torch.float32, device=dev)
+                qx = torch.tensor(((xx + 0.5) / wg).reshape(-1, 1), dtype=torch.float32, device=dev)
+                qy = torch.tensor(((yy + 0.5) / hg).reshape(-1, 1), dtype=torch.float32, device=dev)
+                qt = torch.full((hg * wg, 1), float(f_arr[mid_g] / max(n_tot, 1)), dtype=torch.float32, device=dev)
                 pu, pv, _ = net.predict(qx, qy, qt)
                 pred_mag = np.hypot(pu.reshape(hg, wg), pv.reshape(hg, wg))
                 actual_mag = np.hypot(u_g[mid_g], v_g[mid_g])
+                res_rms = net.pde_residual_rms()
+                extra_metrics = {
+                    "reynolds": float(net.reynolds),
+                    "momentum_residual_rms": float(res_rms["momentum_rms"]),
+                    "continuity_residual_rms": float(res_rms["continuity_rms"]),
+                }
+                extra_note = (
+                    f" · Re={net.reynolds:.0f} · N-S imbalance {res_rms['momentum_rms']:.0%}"
+                    f" · continuity imbalance {res_rms['continuity_rms']:.0%}"
+                )
+                _log(
+                    f"PINN: U={net.U:.4g} m/s, L={net.L_ref:.4g} m, Re={net.reynolds:.1f}; "
+                    f"final data loss {fit_info['components'][-1].get('data', 0):.4g}, "
+                    f"momentum {fit_info['components'][-1].get('momentum', 0):.4g}, "
+                    f"continuity {fit_info['components'][-1].get('continuity', 0):.4g}"
+                )
                 model_obj = net
             elif model_key == "ae_sindy":
                 if ng < 3:
                     raise RuntimeError("Autoencoder-SINDy requires at least 3 flow frames.")
                 snaps = np.stack([u_g, v_g], axis=-1).astype(np.float32)  # (N, H, W, 2)
-                dt = 1.0 / float(self.of_result.get("FPS", 30.0))
+                dt = stride_g / fps_g
                 ae = ml_models.AutoencoderSINDy(
                     latent_dim=int(mparams.get("latent_dim", 4)),
                     hidden=int(mparams.get("hidden", 48)),
                     lr=float(mparams.get("lr", 0.002)),
-                    epochs=int(mparams.get("epochs", 40)),
+                    epochs=int(mparams.get("epochs", 1500)),
                     threshold=float(mparams.get("threshold", 0.05)),
                     poly_order=int(mparams.get("poly_order", 2)),
                     device=device,
                 )
+                ae.frame_stride = stride_g
                 ae.fit(snaps, dt=dt, callback=_cb)
+                compare_note = f" (free rollout, {mid_g} steps from frame 1)"
                 traj = ae.predict_trajectory(ng, x0=snaps[0])
                 rec = traj[mid_g].reshape(hg, wg, 2)
                 pred_mag = np.hypot(rec[..., 0], rec[..., 1])
@@ -1795,10 +1889,11 @@ class SindySession:
                     lr=float(mparams.get("lr", 0.003)),
                     device=device,
                 )
+                fno.frame_stride = stride_g
                 fno.fit(
                     data[:-1],
                     data[1:],
-                    epochs=int(mparams.get("epochs", 20)),
+                    epochs=int(mparams.get("epochs", 60)),
                     batch_size=min(int(mparams.get("batch_size", 4)), max(1, ng - 1)),
                     val_frac=0.2 if ng >= 6 else 0.0,
                     callback=_cb,
@@ -1812,10 +1907,10 @@ class SindySession:
                 snaps = np.stack([u_g, v_g], axis=1).reshape(ng, -1)
                 vae = ml_models.FlowVAE(
                     latent_dim=int(mparams.get("latent_dim", 8)),
-                    hidden=int(mparams.get("hidden", 48)),
+                    hidden=int(mparams.get("hidden", 128)),
                     beta=float(mparams.get("beta", 1.0)),
                     lr=float(mparams.get("lr", 0.002)),
-                    epochs=int(mparams.get("epochs", 40)),
+                    epochs=int(mparams.get("epochs", 400)),
                     device=device,
                 )
                 vae.fit(snaps, batch_size=min(int(mparams.get("batch_size", 8)), max(1, ng)), callback=_cb)
@@ -1827,19 +1922,32 @@ class SindySession:
                 snaps = np.stack([u_g, v_g], axis=1).reshape(ng, -1)
                 gan = ml_models.FlowGAN(
                     noise_dim=int(mparams.get("noise_dim", 16)),
-                    hidden=int(mparams.get("hidden", 48)),
+                    hidden=int(mparams.get("hidden", 128)),
                     lr=float(mparams.get("lr", 0.0005)),
                     device=device,
                 )
                 gan.fit(
                     snaps,
-                    epochs=int(mparams.get("epochs", 40)),
+                    epochs=int(mparams.get("epochs", 400)),
                     batch_size=min(int(mparams.get("batch_size", 8)), max(1, ng)),
                     callback=_cb,
                 )
-                samp = gan.sample(1)[0].reshape(2, hg, wg)
+                # A GAN sample is a new snapshot, not a prediction of a given
+                # frame: compare it with its nearest real frame, and report how
+                # varied the samples are (near-zero diversity = mode collapse).
+                samps = gan.sample(16).reshape(16, 2, hg, wg)
+                real = np.stack([u_g, v_g], axis=1)
+                samp = samps[0]
+                d_all = np.sqrt(np.mean((real - samp[None]) ** 2, axis=(1, 2, 3)))
+                near = int(np.argmin(d_all))
                 pred_mag = np.hypot(samp[0], samp[1])
-                actual_mag = np.hypot(u_g[mid_g], v_g[mid_g])
+                actual_mag = np.hypot(u_g[near], v_g[near])
+                mid_g = near
+                div = float(np.mean(np.std(np.hypot(samps[:, 0], samps[:, 1]), axis=0)))
+                real_div = float(np.mean(np.std(np.hypot(real[:, 0], real[:, 1]), axis=0)))
+                extra_metrics["sample_diversity"] = div
+                extra_metrics["data_diversity"] = real_div
+                compare_note = f" (vs nearest real frame {f_idx_g[near] + 1}; sample spread {div:.3g} vs data {real_div:.3g} m/s)"
                 model_obj = gan
             elif model_key == "convlstm":
                 horizon = max(1, int(mparams.get("horizon", 1)))
@@ -1850,12 +1958,13 @@ class SindySession:
                 seq = np.stack([u_g, v_g], axis=-1).astype(np.float32)  # (N, H, W, 2)
                 cl = ml_models.ConvLSTMSeq(
                     in_ch=2,
-                    hidden=int(mparams.get("hidden", 12)),
+                    hidden=int(mparams.get("hidden", 16)),
                     kernel=int(mparams.get("kernel", 3)),
                     lr=float(mparams.get("lr", 0.003)),
-                    epochs=int(mparams.get("epochs", 15)),
+                    epochs=int(mparams.get("epochs", 60)),
                     device=device,
                 )
+                cl.frame_stride = stride_g
                 cl.fit(seq, horizon=horizon, callback=_cb)
                 target_f = max(2, mid_g)
                 pr = cl.predict(seq[:target_f], n_steps=1)[0]
@@ -1863,32 +1972,38 @@ class SindySession:
                 actual_mag = np.hypot(u_g[target_f], v_g[target_f])
                 model_obj = cl
             elif model_key == "deeponet":
-                n_sens = min(int(mparams.get("n_sensors", 32)), hg * wg)
-                idx = np.linspace(0, hg * wg - 1, n_sens, dtype=int)
-                U_s = u_g.reshape(ng, -1)[:, idx].astype(np.float32)
+                n_sens = min(int(mparams.get("n_sensors", 64)), hg * wg)
+                idx = _deeponet_sensor_idx(hg, wg, n_sens)
+                # Branch input: u and v at each sensor location.
+                U_s = np.concatenate(
+                    [u_g.reshape(ng, -1)[:, idx], v_g.reshape(ng, -1)[:, idx]], axis=1
+                ).astype(np.float32)
                 yy, xx = np.mgrid[0:hg, 0:wg]
                 Y_q = np.stack([(xx / max(wg, 1)).ravel(), (yy / max(hg, 1)).ravel()], axis=-1).astype(np.float32)
                 S_t = np.stack([u_g.reshape(ng, -1), v_g.reshape(ng, -1)], axis=-1).astype(np.float32)
-                rng = np.random.default_rng(0)
-                n_q = min(192, len(Y_q))
-                q_idx = rng.choice(len(Y_q), size=n_q, replace=False)
-                U_pair = np.repeat(U_s, n_q, axis=0)
-                Y_pair = np.tile(Y_q[q_idx], (ng, 1))
-                S_pair = S_t[:, q_idx, :].reshape(-1, 2)
+                # Train on every grid point of every training frame; hold out
+                # the evaluation frame so the score measures generalisation.
+                train_f = [i for i in range(ng) if i != mid_g] or [mid_g]
+                U_pair = np.repeat(U_s[train_f], len(Y_q), axis=0)
+                Y_pair = np.tile(Y_q, (len(train_f), 1))
+                S_pair = S_t[train_f].reshape(-1, 2)
                 dn = ml_models.DeepONet(
-                    n_sensors=n_sens,
+                    n_sensors=U_s.shape[1],
                     trunk_in=2,
-                    hidden=int(mparams.get("hidden", 32)),
+                    hidden=int(mparams.get("hidden", 64)),
                     out_dim=2,
                     lr=float(mparams.get("lr", 0.002)),
                     device=device,
+                    n_fourier=16,
+                    sigma=2.0,
+                    sensor_components=2,
                 )
                 dn.fit(
                     U_pair,
                     Y_pair,
                     S_pair,
                     epochs=int(mparams.get("epochs", 30)),
-                    batch_size=int(mparams.get("batch_size", 32)),
+                    batch_size=max(256, int(mparams.get("batch_size", 4096))),
                     callback=_cb,
                 )
                 U_pred = np.repeat(U_s[mid_g : mid_g + 1], len(Y_q), axis=0)
@@ -1896,21 +2011,30 @@ class SindySession:
                 pred_mag = np.hypot(pr[:, 0].reshape(hg, wg), pr[:, 1].reshape(hg, wg))
                 actual_mag = np.hypot(u_g[mid_g], v_g[mid_g])
                 model_obj = dn
+                compare_note = f" (held-out frame, {len(idx)} sensors)"
             else:
                 raise ValueError(f"Unknown ML model key: {model_key!r}")
 
             out_png = self._next_png(f"ml_{model_key}")
             plots.render_ml_comparison(out_png, actual_mag, pred_mag, model_key.upper())
             rmse = float(np.sqrt(np.mean((actual_mag - pred_mag) ** 2)))
+            # Context: error of simply predicting the time-mean |V| field.
+            mean_mag = np.mean(np.hypot(u_g, v_g), axis=0)
+            if mean_mag.shape == actual_mag.shape:
+                base = float(np.sqrt(np.mean((actual_mag - mean_mag) ** 2)))
+                extra_metrics["mean_field_rmse"] = base
+                extra_note = f"{compare_note} · mean-field baseline {base:.4g} m/s{extra_note}"
+            else:
+                extra_note = f"{compare_note}{extra_note}"
             self.last_ml_model = model_obj
             self.last_ml_key = model_key
             self.last_ml_grid_shape = [int(hg), int(wg)]
             return {
                 "model_key": model_key,
-                "metrics": {"rmse": rmse, "final_loss": losses[-1] if losses else 0.0},
+                "metrics": {"rmse": rmse, "final_loss": losses[-1] if losses else 0.0, **extra_metrics},
                 "loss_history": losses,
                 "plot_png": out_png,
-                "summary": f"{model_key.upper()} complete{grid_note} · RMSE={rmse:.4g} m/s",
+                "summary": f"{model_key.upper()} complete{grid_note} · RMSE={rmse:.4g} m/s{extra_note}",
             }
 
         return self._run_job("ml", _work, as_async)
@@ -2018,8 +2142,8 @@ class SindySession:
 
                 yy, xx = np.mgrid[0:gh, 0:gw]
                 dev = model.device
-                qx = torch.tensor((xx / max(gw, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
-                qy = torch.tensor((yy / max(gh, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
+                qx = torch.tensor(((xx + 0.5) / max(gw, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
+                qy = torch.tensor(((yy + 0.5) / max(gh, 1)).reshape(-1, 1), dtype=torch.float32, device=dev)
                 qt = torch.full((gh * gw, 1), t_val, dtype=torch.float32, device=dev)
                 pu, pv, _ = model.predict(qx, qy, qt)
                 pred_u = pu.reshape(gh, gw)
@@ -2054,28 +2178,39 @@ class SindySession:
                 traj = model.predict_trajectory(steps, x0=x0)
                 rec = traj[-1].reshape(gh, gw, 2)
                 pred_u, pred_v = rec[..., 0], rec[..., 1]
-                target_idx = min(n - 1, f_idx + n_steps)
+                stride_m = max(1, int(getattr(model, "frame_stride", 1)))
+                target_idx = min(n - 1, f_idx + n_steps * stride_m)
                 u_t, v_t = _resize_frame(target_idx)
                 actual_mag = np.hypot(u_t, v_t)
             elif mkey == "fno":
-                src_idx = max(0, f_idx - 1) if f_idx > 0 else 0
+                # The FNO learned one step of ``frame_stride`` frames.
+                stride_m = max(1, int(getattr(model, "frame_stride", 1)))
+                src_idx = max(0, f_idx - stride_m)
                 u_in, v_in = _resize_frame(src_idx)
                 inp = np.stack([u_in, v_in], axis=0)[None, ...]
                 pr = model.predict(inp)[0]
                 pred_u, pred_v = pr[0], pr[1]
             elif mkey == "convlstm":
-                start = max(0, f_idx - 3)
-                frames = [np.stack(_resize_frame(i), axis=-1) for i in range(start, max(start + 1, f_idx + 1))]
+                stride_m = max(1, int(getattr(model, "frame_stride", 1)))
+                hist = [f_idx - k * stride_m for k in range(3, -1, -1) if f_idx - k * stride_m >= 0]
+                frames = [np.stack(_resize_frame(i), axis=-1) for i in hist]
                 seq_in = np.stack(frames, axis=0).astype(np.float32)
                 pr = model.predict(seq_in, n_steps=n_steps)[-1]
                 pred_u, pred_v = pr[..., 0], pr[..., 1]
-                target_idx = min(n - 1, f_idx + n_steps)
+                target_idx = min(n - 1, f_idx + n_steps * stride_m)
                 u_t, v_t = _resize_frame(target_idx)
                 actual_mag = np.hypot(u_t, v_t)
             elif mkey == "deeponet":
                 n_sens = int(getattr(model, "n_sensors", 32))
-                idx = np.linspace(0, gh * gw - 1, min(n_sens, gh * gw), dtype=int)
-                u_s = u_act.reshape(1, -1)[:, idx].astype(np.float32)
+                comps = int(getattr(model, "sensor_components", 1))
+                if comps == 2:
+                    idx = _deeponet_sensor_idx(gh, gw, n_sens // 2)
+                    u_s = np.concatenate(
+                        [u_act.reshape(1, -1)[:, idx], v_act.reshape(1, -1)[:, idx]], axis=1
+                    ).astype(np.float32)
+                else:  # checkpoints from before (u-only sensors)
+                    idx = np.linspace(0, gh * gw - 1, min(n_sens, gh * gw), dtype=int)
+                    u_s = u_act.reshape(1, -1)[:, idx].astype(np.float32)
                 yy, xx = np.mgrid[0:gh, 0:gw]
                 y_q = np.stack([(xx / max(gw, 1)).ravel(), (yy / max(gh, 1)).ravel()], axis=-1).astype(np.float32)
                 u_rep = np.repeat(u_s, len(y_q), axis=0)

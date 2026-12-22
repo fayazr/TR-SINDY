@@ -1017,19 +1017,24 @@ func _run_tour() -> void:
 	await _tour_cursor.click_control(_setup_page._btn_roi, 16, 8)
 	_open_roi_dialog()
 	await _tour_cursor.wait_frames(18)
-	var vp := get_viewport_rect().size
-	await _tour_cursor.move_to(Vector2(vp.x * 0.38, vp.y * 0.25), 14)
+	# ROI covers the whole smoke plume: from the top of the frame down to just
+	# above the flame, and across the full lateral spread of the plume.
+	var roi_tour := [128, 0, 440, 300]
+	var va := Vector2(roi_tour[0], roi_tour[1])
+	var vb := Vector2(roi_tour[2], roi_tour[3])
+	var pa: Vector2 = _roi_dialog.tour_vid_to_viewport(va)
+	var pb: Vector2 = _roi_dialog.tour_vid_to_viewport(vb)
+	await _tour_cursor.move_to(pa, 14)
 	_tour_cursor.trigger_click()
-	for i in range(1, 20):
-		var u := float(i) / 19.0
-		var p := Vector2(vp.x * 0.38, vp.y * 0.25).lerp(Vector2(vp.x * 0.62, vp.y * 0.72), u)
+	for i in range(1, 25):
+		var u := float(i) / 24.0
+		var p := pa.lerp(pb, u)
 		_tour_cursor.set_pos(p)
-		_tour_cursor.set_drag_rect(true, Vector2(vp.x * 0.38, vp.y * 0.25), p)
+		_roi_dialog.tour_set_roi(va, va.lerp(vb, u))
 		await get_tree().process_frame
-	_tour_cursor.set_drag_rect(false)
-	await _tour_cursor.wait_frames(14)
+	await _tour_cursor.wait_frames(20)
 	_roi_dialog.hide()
-	_on_roi_applied([170, 12, 300, 330], 125.0, 0.1)
+	_on_roi_applied(roi_tour, 125.0, 0.1)
 	await _tour_cursor.wait_frames(16)
 
 	# Run optical flow

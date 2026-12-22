@@ -239,7 +239,13 @@ func _on_model_selected(idx: int) -> void:
 	for k in pdict.keys():
 		var val: Variant = pdict[k]
 		var spin := SpinBox.new()
-		if val is float and (absf(val) < 1.0 or str(k) in ["lr", "nu", "threshold", "beta", "lambda_data", "lambda_pde"]):
+		if str(k) == "nu":
+			# Kinematic viscosity in m²/s (air 1.5e-5, water 1.0e-6): needs a fine step.
+			spin.min_value = 0.0000001
+			spin.max_value = 1.0
+			spin.step = 0.0000001
+			spin.suffix = "m²/s"
+		elif val is float and (absf(val) < 1.0 or str(k) in ["lr", "threshold", "beta", "lambda_data", "lambda_pde"]):
 			spin.min_value = 0.00001
 			spin.max_value = 100.0
 			spin.step = 0.0005 if absf(val) < 0.01 else 0.01

@@ -291,6 +291,22 @@ func _vid_to_screen(vp: Vector2, r: Rect2) -> Vector2:
 	)
 
 
+## Tour helper: video pixel -> position in the parent viewport (embedded dialog).
+func tour_vid_to_viewport(v: Vector2) -> Vector2:
+	var r := _image_draw_rect()
+	return Vector2(position) + _overlay.get_global_rect().position + _vid_to_screen(v, r)
+
+
+## Tour helper: set the ROI box live (draws the blue rectangle while dragging).
+func tour_set_roi(a: Vector2, b: Vector2) -> void:
+	_x1_spin.value = int(round(minf(a.x, b.x)))
+	_y1_spin.value = int(round(minf(a.y, b.y)))
+	_x2_spin.value = int(round(maxf(a.x, b.x)))
+	_y2_spin.value = int(round(maxf(a.y, b.y)))
+	_update_scale_label()
+	_overlay.queue_redraw()
+
+
 func _on_overlay_input(ev: InputEvent) -> void:
 	var r := _image_draw_rect()
 	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:

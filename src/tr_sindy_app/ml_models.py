@@ -20,6 +20,7 @@ Included:
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any, Optional
 
@@ -135,73 +136,206 @@ def navier_stokes_residual(u, v, p, x, y, t, nu=1e-3, rho=1.0):
     u_yy = torch.autograd.grad(u_y, y, grad_outputs=ones, create_graph=True)[0]
     v_xx = torch.autograd.grad(v_x, x, grad_outputs=ones, create_graph=True)[0]
     v_yy = torch.autograd.grad(v_y, y, grad_outputs=ones, create_graph=True)[0]
-    momentum_x = u_t + u * u_x + v * u_y + p_x / rho - nu * (u_xx + u_yy)
-    momentum_y = v_t + u * v_x + v * v_y + p_y / rho - nu * (v_xx + v_yy)
+    adv_x, adv_y = u * u_x + v * u_y, u * v_x + v * v_y
+    visc_x, visc_y = nu * (u_xx + u_yy), nu * (v_xx + v_yy)
+    momentum_x = u_t + adv_x + p_x / rho - visc_x
+    momentum_y = v_t + adv_y + p_y / rho - visc_y
     continuity = u_x + v_y
-    return {"momentum_x": momentum_x, "momentum_y": momentum_y, "continuity": continuity}
+
+    def _rms(a):
+        return torch.sqrt(torch.mean(a.detach() ** 2) + 1e-12)
+
+    # Characteristic size of the terms each equation balances (detached), so
+    # residuals can be expressed relative to them: 0 = balanced, ~1 = the
+    # terms do not cancel at all. This keeps the physics weight meaningful
+    # for any Reynolds number or time scale.
+    scale_x = _rms(u_t) + _rms(adv_x) + _rms(p_x / rho) + _rms(visc_x)
+    scale_y = _rms(v_t) + _rms(adv_y) + _rms(p_y / rho) + _rms(visc_y)
+    scale_c = _rms(u_x) + _rms(v_y)
+    return {
+        "momentum_x": momentum_x,
+        "momentum_y": momentum_y,
+        "continuity": continuity,
+        "scale_x": scale_x,
+        "scale_y": scale_y,
+        "scale_c": scale_c,
+    }
+
+
+def _build_pinn_mlp(nn, torch, hidden, layers, n_fourier, sigma, seed=0):
+    """MLP (x*, y*, t*) -> (u*, v*, p*) with a fixed Gaussian Fourier-feature
+    input embedding (Tancik et al. 2020). The embedding lets a small tanh
+    network represent the fine structure of real flow fields while staying
+    infinitely differentiable for the Navier-Stokes residual."""
+
+    class _PINNMLP(nn.Module):
+        def __init__(self):
+            super().__init__()
+            g = torch.Generator().manual_seed(int(seed))
+            self.register_buffer("B", torch.randn(3, max(int(n_fourier), 0), generator=g) * float(sigma))
+            in_dim = 3 + 2 * max(int(n_fourier), 0)
+            mods = [nn.Linear(in_dim, hidden), nn.Tanh()]
+            for _ in range(max(int(layers), 1) - 1):
+                mods += [nn.Linear(hidden, hidden), nn.Tanh()]
+            mods += [nn.Linear(hidden, 3)]
+            self.mlp = nn.Sequential(*mods)
+            for m in self.mlp:
+                if isinstance(m, nn.Linear):
+                    nn.init.xavier_normal_(m.weight)
+                    nn.init.zeros_(m.bias)
+
+        def forward(self, z):
+            if self.B.shape[1] > 0:
+                proj = 2.0 * math.pi * (z @ self.B)
+                z = torch.cat([z, torch.sin(proj), torch.cos(proj)], dim=-1)
+            return self.mlp(z)
+
+    return _PINNMLP()
 
 
 class PINNFlowNet:
-    """A small MLP PINN that maps (x, y, t) -> (u, v, p) and is trained
-    against data + Navier-Stokes residuals.
+    """Physics-informed neural network for 2D incompressible Navier-Stokes.
 
-    This is a self-contained, minimal implementation suitable for
-    prototyping on small ROIs. For production-scale PINNs consider
-    `DeepXDE` or `modulus`.
+    Maps (x, y, t) -> (u, v, p) and is trained on optical-flow velocity data
+    plus the Navier-Stokes momentum and continuity residuals.
+
+    The problem is solved in non-dimensional form so the data and physics
+    terms are balanced and the viscous term carries the correct weight:
+
+        x* = x / L,  t* = t U / L,  u* = u / U,  p* = p / (rho U^2),
+        Re = U L / nu,
+        du*/dt* + (u*.grad) u* + grad p* - (1/Re) lap u* = 0,   div u* = 0.
+
+    ``L`` is the larger physical side of the field of view, ``U`` the RMS
+    measured speed. Public inputs stay normalised to [0, 1] (x / width,
+    y / height, t / duration) and :meth:`predict` returns velocities in m/s
+    and gauge pressure in Pa (for ``rho`` in kg/m^3), so callers never deal
+    with the scaling. Collocation points for the PDE are re-sampled every
+    step, independently of the data points.
     """
 
-    def __init__(self, hidden=32, layers=4, nu=1e-3, lr=1e-3, device: Optional[str] = None):
+    def __init__(
+        self,
+        hidden=64,
+        layers=4,
+        nu=1.5e-5,
+        lr=2e-3,
+        device: Optional[str] = None,
+        Lx=1.0,
+        Ly=1.0,
+        T_total=1.0,
+        U_ref=0.0,
+        rho=1.2,
+        n_fourier=32,
+        sigma=1.0,
+        seed=0,
+    ):
         torch, nn = _require_torch()
         self.torch = torch
         self.nn = nn
-        self.nu = nu
+        self.hidden = int(hidden)
+        self.layers = int(layers)
+        self.nu = float(nu)
+        self.lr = float(lr)
+        self.rho = float(rho)
+        self.n_fourier = int(n_fourier)
+        self.sigma = float(sigma)
+        self.seed = int(seed)
+        self.Lx = float(Lx)
+        self.Ly = float(Ly)
+        self.T_total = float(T_total)
+        self.U_ref = float(U_ref)
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        act = nn.Tanh
-        modules = [nn.Linear(3, hidden), act()]
-        for _ in range(layers - 1):
-            modules += [nn.Linear(hidden, hidden), act()]
-        modules += [nn.Linear(hidden, 3)]
-        self.net = nn.Sequential(*modules).to(self.device)
-        self.opt = torch.optim.Adam(self.net.parameters(), lr=lr)
+        torch.manual_seed(self.seed)
+        self.net = _build_pinn_mlp(nn, torch, self.hidden, self.layers, self.n_fourier, self.sigma, self.seed).to(
+            self.device
+        )
+        self.opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)
+        self.last_losses: dict = {}
+
+    # ---- scaling --------------------------------------------------------
+    def set_scales(self, Lx: float, Ly: float, T_total: float, U_ref: Optional[float] = None) -> None:
+        """Physical width/height of the field (m), duration (s), reference speed (m/s)."""
+        self.Lx = max(float(Lx), 1e-9)
+        self.Ly = max(float(Ly), 1e-9)
+        self.T_total = max(float(T_total), 1e-9)
+        if U_ref is not None:
+            self.U_ref = float(U_ref)
+
+    @property
+    def L_ref(self) -> float:
+        return max(self.Lx, self.Ly, 1e-9)
+
+    @property
+    def U(self) -> float:
+        return self.U_ref if self.U_ref > 0 else 1.0
+
+    @property
+    def reynolds(self) -> float:
+        return self.U * self.L_ref / max(self.nu, 1e-12)
+
+    def _extent(self):
+        """Non-dimensional extent of the domain along x*, y*, t*."""
+        L = self.L_ref
+        return self.Lx / L, self.Ly / L, max(self.T_total * self.U / L, 1e-6)
+
+    def _to_nd(self, x, y, t):
+        ex, ey, et = self._extent()
+        return x * ex, y * ey, t * et
+
+    def _net(self, xs, ys, ts):
+        torch = self.torch
+        ex, ey, et = self._extent()
+        z = torch.cat([2.0 * xs / ex - 1.0, 2.0 * ys / ey - 1.0, 2.0 * ts / et - 1.0], dim=-1)
+        out = self.net(z)
+        return out[..., 0:1], out[..., 1:2], out[..., 2:3]
 
     def forward(self, x, y, t):
-        torch = self.torch
-        inp = torch.stack([x, y, t], dim=-1)
-        out = self.net(inp)
-        return out[..., 0], out[..., 1], out[..., 2]
+        """Normalised inputs (N, 1) in [0, 1] -> non-dimensional (u*, v*, p*)."""
+        xs, ys, ts = self._to_nd(x, y, t)
+        return self._net(xs, ys, ts)
 
-    def train_step(self, x, y, t, u_data=None, v_data=None, lambda_data=1.0, lambda_pde=1.0):
+    # ---- training -------------------------------------------------------
+    def _loss(self, xd, yd, td, ud, vd, xc, yc, tc, lambda_data, lambda_pde):
         torch = self.torch
-        x = x.clone().requires_grad_(True)
-        y = y.clone().requires_grad_(True)
-        tt = t.clone().requires_grad_(True)
-        u, v, p = self.forward(x, y, tt)
-        loss = torch.tensor(0.0, device=self.device)
-        if u_data is not None:
-            loss = loss + lambda_data * (
-                torch.mean((u - u_data) ** 2) + torch.mean((v - v_data) ** 2)
+        terms = {}
+        loss = torch.zeros((), device=self.device)
+        if ud is not None and lambda_data > 0:
+            u, v, _ = self.forward(xd, yd, td)
+            l_data = torch.mean((u - ud / self.U) ** 2) + torch.mean((v - vd / self.U) ** 2)
+            loss = loss + lambda_data * l_data
+            terms["data"] = float(l_data.detach())
+        if lambda_pde > 0:
+            xs, ys, ts = self._to_nd(xc, yc, tc)
+            xs = xs.detach().requires_grad_(True)
+            ys = ys.detach().requires_grad_(True)
+            ts = ts.detach().requires_grad_(True)
+            u, v, p = self._net(xs, ys, ts)
+            res = navier_stokes_residual(u, v, p, xs, ys, ts, nu=1.0 / self.reynolds, rho=1.0)
+            # Relative residuals (see navier_stokes_residual).
+            l_mom = torch.mean((res["momentum_x"] / res["scale_x"]) ** 2) + torch.mean(
+                (res["momentum_y"] / res["scale_y"]) ** 2
             )
-        res = navier_stokes_residual(u, v, p, x, y, tt, nu=self.nu)
-        pde = (
-            torch.mean(res["momentum_x"] ** 2)
-            + torch.mean(res["momentum_y"] ** 2)
-            + torch.mean(res["continuity"] ** 2)
+            l_div = torch.mean((res["continuity"] / res["scale_c"]) ** 2)
+            loss = loss + lambda_pde * (l_mom + l_div)
+            terms["momentum"] = float(l_mom.detach())
+            terms["continuity"] = float(l_div.detach())
+        terms["total"] = float(loss.detach())
+        return loss, terms
+
+    def train_step(self, x, y, t, u_data=None, v_data=None, lambda_data=1.0, lambda_pde=0.1, n_colloc=512):
+        """One optimiser step on the given data batch plus fresh collocation points."""
+        torch = self.torch
+        g = torch.rand(int(n_colloc), 3, device=self.device)
+        loss, terms = self._loss(
+            x, y, t, u_data, v_data, g[:, 0:1], g[:, 1:2], g[:, 2:3], lambda_data, lambda_pde
         )
-        loss = loss + lambda_pde * pde
         self.opt.zero_grad()
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
         self.opt.step()
-        return float(loss.detach().cpu())
-
-    def predict(self, x, y, t):
-        torch = self.torch
-        with torch.no_grad():
-            u, v, p = self.forward(x, y, t)
-        return (u.cpu().numpy(), v.cpu().numpy(), p.cpu().numpy())
-
-    def export_examples(self):
-        t = self.torch
-        return {"net": t.randn(1, 3, device=self.device)}
+        self.last_losses = terms
+        return terms["total"]
 
     def fit(
         self,
@@ -210,23 +344,90 @@ class PINNFlowNet:
         t,
         u_data,
         v_data,
-        steps=50,
+        steps=1500,
         lambda_data=1.0,
         lambda_pde=0.1,
-        log_every=1,
+        log_every=None,
         callback=None,
+        batch_size=1024,
+        n_colloc=512,
     ):
-        """Train for `steps` iterations. Returns dict with loss_history."""
-        loss_history = []
+        """Train with mini-batched data, re-sampled collocation points and a
+        cosine-decayed learning rate. ``x, y, t`` are (N, 1) tensors in [0, 1];
+        ``u_data, v_data`` are velocities in m/s. Returns the loss history."""
+        torch = self.torch
+        dev = self.device
+        x, y, t = (a.to(dev).reshape(-1, 1).float() for a in (x, y, t))
+        u_data = u_data.to(dev).reshape(-1, 1).float()
+        v_data = v_data.to(dev).reshape(-1, 1).float()
+        if self.U_ref <= 0:
+            self.U_ref = float(torch.sqrt(torch.mean(u_data ** 2 + v_data ** 2)).clamp_min(1e-6))
+        n = x.shape[0]
+        steps = max(int(steps), 1)
+        bs = int(min(max(batch_size, 1), n))
+        for gparam in self.opt.param_groups:
+            gparam["lr"] = self.lr
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(self.opt, T_max=steps, eta_min=self.lr * 0.05)
+        every = int(log_every) if log_every else max(1, steps // 200)
+        history = []
+        components = []
+        # Curriculum: fit the data first, then ramp the physics in. With the
+        # PDE term active from step 0 the randomly initialised network has
+        # residuals orders of magnitude above the data loss, and training
+        # falls into the trivial constant solution (which satisfies N-S).
+        warm, ramp = int(0.2 * steps), max(1, int(0.3 * steps))
         for step in range(steps):
+            idx = torch.randint(0, n, (bs,), device=dev)
+            lam = lambda_pde * min(1.0, max(0.0, (step - warm) / ramp))
             loss = self.train_step(
-                x, y, t, u_data, v_data, lambda_data=lambda_data, lambda_pde=lambda_pde
+                x[idx], y[idx], t[idx], u_data[idx], v_data[idx],
+                lambda_data=lambda_data, lambda_pde=lam, n_colloc=n_colloc,
             )
-            if step % log_every == 0 or step == steps - 1:
-                loss_history.append(loss)
-            if callback is not None:
-                callback(step, steps, loss)
-        return {"final_loss": loss_history[-1] if loss_history else 0, "loss_history": loss_history}
+            sched.step()
+            if not math.isfinite(loss):
+                raise RuntimeError("PINN training diverged (non-finite loss); lower the learning rate.")
+            if step % every == 0 or step == steps - 1:
+                history.append(loss)
+                components.append(dict(self.last_losses))
+                if callback is not None:
+                    callback(step + 1, steps, loss)
+        return {
+            "final_loss": history[-1] if history else 0.0,
+            "loss_history": history,
+            "components": components,
+            "reynolds": self.reynolds,
+        }
+
+    # ---- inference ------------------------------------------------------
+    def predict(self, x, y, t):
+        """Normalised inputs -> (u [m/s], v [m/s], p [Pa]) as numpy arrays."""
+        torch = self.torch
+        dev = self.device
+        with torch.no_grad():
+            u, v, p = self.forward(
+                x.to(dev).reshape(-1, 1).float(), y.to(dev).reshape(-1, 1).float(), t.to(dev).reshape(-1, 1).float()
+            )
+        U = self.U
+        return (
+            (u * U).cpu().numpy(),
+            (v * U).cpu().numpy(),
+            (p * self.rho * U * U).cpu().numpy(),
+        )
+
+    def pde_residual_rms(self, n_points=4096):
+        """Relative RMS momentum and continuity residuals at random points
+        (residual / size of the balanced terms: 0 = exact, ~1 = no balance)."""
+        torch = self.torch
+        g = torch.rand(int(n_points), 3, device=self.device)
+        _, terms = self._loss(None, None, None, None, None, g[:, 0:1], g[:, 1:2], g[:, 2:3], 0.0, 1.0)
+        return {
+            "momentum_rms": math.sqrt(max(terms.get("momentum", 0.0), 0.0) / 2.0),
+            "continuity_rms": math.sqrt(max(terms.get("continuity", 0.0), 0.0)),
+        }
+
+    def export_examples(self):
+        t = self.torch
+        return {"net": t.rand(1, 3, device=self.device) * 2.0 - 1.0}
 
 
 # =====================================================================
@@ -261,6 +462,7 @@ class AutoencoderSINDy:
         self.threshold = threshold
         self.poly_order = poly_order
         self.dt = 1.0
+        self.frame_stride = 1
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.enc = None
         self.dec = None
@@ -341,6 +543,11 @@ class AutoencoderSINDy:
         self._x_std = float(flat.std()) + 1e-8
         X = t.tensor((flat - self._x_mean) / self._x_std, dtype=t.float32, device=self.device)
         loss_history = []
+        # ``epochs`` counts full-batch optimiser steps (the snapshot stack is
+        # small); a cosine schedule settles the decoder so it does not leave
+        # pixel noise in the reconstructions.
+        sched = t.optim.lr_scheduler.CosineAnnealingLR(self.opt, T_max=max(int(self.epochs), 1), eta_min=self.lr * 0.05)
+        every = max(1, int(self.epochs) // 200)
         for ep in range(self.epochs):
             z = self.enc(X)
             x_hat = self.dec(z)
@@ -353,13 +560,17 @@ class AutoencoderSINDy:
             x_pred = self.dec(z[:-1] + self.dt * z_dot_model)
             pred_loss = t.mean((x_pred - X[1:]) ** 2)
             l1 = t.mean(t.abs(self.xi))
-            loss = recon_loss + 0.05 * sindy_loss + 0.1 * pred_loss + 1e-4 * l1
+            # Latent derivatives are scaled by dt so the SINDy and prediction
+            # terms stay O(1) whatever the frame rate.
+            loss = recon_loss + 0.05 * sindy_loss * self.dt**2 + 0.1 * pred_loss + 1e-4 * l1
             self.opt.zero_grad()
             loss.backward()
             self.opt.step()
-            loss_history.append(float(loss.detach().cpu()))
-            if callback is not None:
-                callback(ep, self.epochs, loss_history[-1])
+            sched.step()
+            if ep % every == 0 or ep == self.epochs - 1:
+                loss_history.append(float(loss.detach().cpu()))
+                if callback is not None:
+                    callback(ep + 1, self.epochs, loss_history[-1])
         # final sparse identification on the learned latent trajectory
         with t.no_grad():
             z = self.enc(X).cpu().numpy()
@@ -441,6 +652,7 @@ class FNO2D:
         self.net = None
         self._in_ch = self._h = self._w = None
         self._scale = 1.0
+        self.frame_stride = 1
 
     def _build(self, in_ch, out_ch):
         t, nn = self.torch, self.nn
@@ -570,7 +782,16 @@ class DeepONet:
     ``out_dim`` outputs (e.g. 2 for a (u, v) velocity field)."""
 
     def __init__(
-        self, n_sensors=100, trunk_in=2, hidden=64, out_dim=1, lr=1e-3, device: Optional[str] = None
+        self,
+        n_sensors=100,
+        trunk_in=2,
+        hidden=64,
+        out_dim=1,
+        lr=1e-3,
+        device: Optional[str] = None,
+        n_fourier=0,
+        sigma=1.0,
+        sensor_components=1,
     ):
         torch, nn = _require_torch()
         self.torch = torch
@@ -578,6 +799,11 @@ class DeepONet:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.n_sensors = n_sensors
         self.out_dim = out_dim
+        self.trunk_in = trunk_in
+        self.n_fourier = int(n_fourier)
+        self.sigma = float(sigma)
+        # Sensor values per location in the branch input (1 = u only, 2 = u and v).
+        self.sensor_components = int(sensor_components)
         self._trunk_in = trunk_in
         self._hidden = hidden
         self.branch = nn.Sequential(
@@ -587,8 +813,26 @@ class DeepONet:
             nn.Tanh(),
             nn.Linear(hidden, hidden * out_dim),
         ).to(self.device)
+        trunk_mods = []
+        t_in = trunk_in
+        if self.n_fourier > 0:
+            # Fourier features on the query coordinates let the trunk resolve
+            # fine flow structure instead of only a smooth mean field.
+            class _Fourier(nn.Module):
+                def __init__(self, d, m, sig):
+                    super().__init__()
+                    g = torch.Generator().manual_seed(0)
+                    self.register_buffer("B", torch.randn(d, m, generator=g) * sig)
+
+                def forward(self, y):
+                    proj = 2.0 * math.pi * (y @ self.B)
+                    return torch.cat([y, torch.sin(proj), torch.cos(proj)], dim=-1)
+
+            trunk_mods.append(_Fourier(trunk_in, self.n_fourier, self.sigma))
+            t_in = trunk_in + 2 * self.n_fourier
         self.trunk = nn.Sequential(
-            nn.Linear(trunk_in, hidden),
+            *trunk_mods,
+            nn.Linear(t_in, hidden),
             nn.Tanh(),
             nn.Linear(hidden, hidden),
             nn.Tanh(),
@@ -625,6 +869,10 @@ class DeepONet:
         S = t.tensor(S_target / self._s_scale, dtype=t.float32, device=self.device)
         n = U.shape[0]
         loss_history = []
+        n_batches = max(1, int(np.ceil(n / max(batch_size, 1))))
+        sched = t.optim.lr_scheduler.CosineAnnealingLR(
+            self.opt, T_max=max(1, epochs * n_batches), eta_min=self.opt.param_groups[0]["lr"] * 0.05
+        )
         for ep in range(epochs):
             perm = np.random.permutation(n)
             ep_losses = []
@@ -635,6 +883,7 @@ class DeepONet:
                 self.opt.zero_grad()
                 loss.backward()
                 self.opt.step()
+                sched.step()
                 ep_losses.append(float(loss.detach().cpu()))
             loss_history.append(float(np.mean(ep_losses)))
             if callback is not None:
@@ -685,6 +934,10 @@ class ConvLSTMSeq:
         self.conv_out = None
         self._h = self._w = None
         self._scale = 1.0
+        # Predict the change from the current frame (x_{t+h} = x_t + delta):
+        # the model starts from persistence and learns the evolution.
+        self.residual = True
+        self.frame_stride = 1
 
     def _build(self, h, w):
         t, nn = self.torch, self.nn
@@ -726,7 +979,11 @@ class ConvLSTMSeq:
             "conv_out": t.randn(1, self.hidden, self._h, self._w, device=self.device),
         }
 
-    def fit(self, seq, horizon=1, tbptt=20, callback=None):
+    def _step_out(self, x_in, hst):
+        out = self.conv_out(hst)
+        return x_in + out if self.residual else out
+
+    def fit(self, seq, horizon=1, tbptt=4, callback=None):
         """seq: (T, H, W, 2). Unrolls the cell over time; after seeing frame
         ``t`` the model is trained to predict frame ``t + horizon``.
         Gradients are truncated every ``tbptt`` steps."""
@@ -750,7 +1007,7 @@ class ConvLSTMSeq:
             step_losses = []
             for i in range(n_steps):
                 hst, cst = self.cell(X[i : i + 1], hst, cst)
-                pred = self.conv_out(hst)
+                pred = self._step_out(X[i : i + 1], hst)
                 loss_i = t.mean((pred - X[i + horizon : i + horizon + 1]) ** 2)
                 chunk_losses.append(loss_i)
                 step_losses.append(float(loss_i.detach().cpu()))
@@ -783,7 +1040,7 @@ class ConvLSTMSeq:
             cst = t.zeros(1, self.hidden, h, w, device=self.device)
             for i in range(T - horizon):
                 hst, cst = self.cell(X[i : i + 1], hst, cst)
-                preds.append(self.conv_out(hst)[0].permute(1, 2, 0).cpu().numpy())
+                preds.append(self._step_out(X[i : i + 1], hst)[0].permute(1, 2, 0).cpu().numpy())
         return np.stack(preds) * self._scale
 
     def predict(self, seq, n_steps=1):
@@ -802,11 +1059,11 @@ class ConvLSTMSeq:
             cst = t.zeros(1, self.hidden, h, w, device=self.device)
             for i in range(T):
                 hst, cst = self.cell(X[i : i + 1], hst, cst)
-            x = self.conv_out(hst)
+            x = self._step_out(X[T - 1 : T], hst)
             for _ in range(n_steps):
                 preds.append(x[0].permute(1, 2, 0).cpu().numpy())
                 hst, cst = self.cell(x, hst, cst)
-                x = self.conv_out(hst)
+                x = self._step_out(x, hst)
         return np.stack(preds) * self._scale
 
 
@@ -864,19 +1121,27 @@ class FlowVAE:
         X = t.tensor((snapshots - self._x_mean) / self._x_std, dtype=t.float32, device=self.device)
         loss_history = []
         recon = kld = None
+        warm = max(1, int(0.3 * self.epochs))
         for ep in range(self.epochs):
             perm = np.random.permutation(n)
             ep_losses = []
+            # KL warm-up avoids posterior collapse early in training.
+            beta_eff = self.beta * min(1.0, (ep + 1) / warm)
             for b0 in range(0, n, batch_size):
                 xb = X[perm[b0 : b0 + batch_size]]
                 pq = self.enc(xb)
                 mu, logvar = pq[..., : self.latent_dim], pq[..., self.latent_dim :]
+                logvar = logvar.clamp(-10.0, 10.0)
                 std = t.exp(0.5 * logvar)
                 z = mu + std * t.randn_like(std)
                 xhat = self.dec(z)
-                recon = t.mean((xhat - xb) ** 2)
-                kld = -0.5 * t.mean(1 + logvar - mu.pow(2) - logvar.exp())
-                loss = recon + self.beta * kld
+                # Proper ELBO balance: the Gaussian log-likelihood sums over all
+                # pixels and the KL sums over latent dims (per sample). The old
+                # per-element means weighted the KL ~dim/latent times too
+                # strongly, so the decoder collapsed to the mean field.
+                recon = t.sum((xhat - xb) ** 2, dim=1).mean() / dim
+                kld = (-0.5 * t.sum(1 + logvar - mu.pow(2) - logvar.exp(), dim=1)).mean() / dim
+                loss = recon + beta_eff * kld
                 self.opt.zero_grad()
                 loss.backward()
                 self.opt.step()
@@ -1113,6 +1378,15 @@ def granger_causality(x: np.ndarray, y: np.ndarray, max_lag: int = 5, return_pva
     intercept. Returns the F statistic (larger = stronger causality), or a
     ``(F, p_value)`` tuple when ``return_pvalue`` is True.
     """
+    # Remove linear trends first: Granger tests assume stationary series, and a
+    # start-up transient (e.g. a plume accelerating) makes any two trending
+    # series look causally linked.
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    if len(y) >= 3:
+        tt = np.arange(len(y), dtype=np.float64)
+        x = x - np.polyval(np.polyfit(tt, x, 1), tt)
+        y = y - np.polyval(np.polyfit(tt, y, 1), tt)
     n = len(y)
     n_obs = n - max_lag
     df_num = max_lag
@@ -1260,6 +1534,17 @@ def export_model(model, path: str, formats=("pt",), metadata: Optional[dict] = N
         for nm, val in vars(model).items():
             if isinstance(val, np.ndarray):
                 ckpt.setdefault("arrays", {})[nm] = val
+        # Every private scalar (normalisation scales such as _u_scale,
+        # _s_scale, _scale, _x_std) so reloaded models reproduce the
+        # trained model's output magnitudes exactly.
+        ckpt["private"] = {
+            k: v for k, v in vars(model).items() if k.startswith("_") and isinstance(v, (bool, int, float, str))
+        }
+        # Loose tensors / parameters held directly by the wrapper (e.g. the
+        # DeepONet output bias, the AE-SINDy latent coefficients).
+        ckpt["tensors"] = {
+            k: v.detach().cpu().clone() for k, v in vars(model).items() if isinstance(v, torch.Tensor)
+        }
         # Preserve private scalar hyperparams needed by lazy builders & normalizers
         for pkey in ("_hidden", "_dim", "_in_ch", "_out_ch", "_dt", "_x_mean", "_x_std"):
             if hasattr(model, pkey):
@@ -1387,19 +1672,26 @@ def load_exported_model(path: str, device: Optional[str] = None) -> tuple[Any, d
     grid_shape = meta.get("grid_shape")
     if cls_name == "PINNFlowNet":
         net_sd = sds.get("net", {})
-        hid = int(cfg.get("hidden", 0))
-        if hid <= 0 and "0.weight" in net_sd:
-            hid = int(net_sd["0.weight"].shape[0])
-        n_lay = int(cfg.get("layers", 0))
-        if n_lay <= 0 and net_sd:
-            n_weights = sum(1 for k in net_sd if k.endswith(".weight"))
-            n_lay = max(1, n_weights - 1)
+        if net_sd and "B" not in net_sd:
+            raise ValueError(
+                "This PINN checkpoint was made by an earlier Drishti Vision release whose "
+                "Navier-Stokes PINN was not scaled correctly. Retrain the PINN on the ML Models "
+                "tab and export it again."
+            )
         model = PINNFlowNet(
-            hidden=hid or 32,
-            layers=n_lay or 3,
-            nu=float(cfg.get("nu", 0.001)),
-            lr=float(cfg.get("lr", 0.001)),
+            hidden=int(cfg.get("hidden", 64)),
+            layers=int(cfg.get("layers", 4)),
+            nu=float(cfg.get("nu", 1.5e-5)),
+            lr=float(cfg.get("lr", 2e-3)),
             device=dev,
+            Lx=float(cfg.get("Lx", 1.0)),
+            Ly=float(cfg.get("Ly", 1.0)),
+            T_total=float(cfg.get("T_total", 1.0)),
+            U_ref=float(cfg.get("U_ref", 1.0)),
+            rho=float(cfg.get("rho", 1.2)),
+            n_fourier=int(net_sd["B"].shape[1]) if "B" in net_sd else int(cfg.get("n_fourier", 32)),
+            sigma=float(cfg.get("sigma", 1.0)),
+            seed=int(cfg.get("seed", 0)),
         )
     elif cls_name == "AutoencoderSINDy":
         enc_sd = sds.get("enc", {})
@@ -1438,6 +1730,9 @@ def load_exported_model(path: str, device: Optional[str] = None) -> tuple[Any, d
         out_d = int(cfg.get("out_dim", 2))
         if "out_dim" not in cfg and "4.weight" in br_sd and hid > 0:
             out_d = max(1, int(br_sd["4.weight"].shape[0]) // hid)
+        n_four = int(tr_sd["0.B"].shape[1]) if "0.B" in tr_sd else 0
+        if "0.B" in tr_sd:
+            tr_in = int(tr_sd["0.B"].shape[0])
         model = DeepONet(
             n_sensors=n_sens,
             trunk_in=tr_in,
@@ -1445,6 +1740,9 @@ def load_exported_model(path: str, device: Optional[str] = None) -> tuple[Any, d
             out_dim=out_d,
             lr=float(cfg.get("lr", 0.001)),
             device=dev,
+            n_fourier=n_four,
+            sigma=float(cfg.get("sigma", 1.0)),
+            sensor_components=int(cfg.get("sensor_components", 1)),
         )
     elif cls_name == "ConvLSTMSeq":
         model = ConvLSTMSeq(
@@ -1494,6 +1792,24 @@ def load_exported_model(path: str, device: Optional[str] = None) -> tuple[Any, d
             mod.eval()
     for arr_name, arr_val in arrays.items():
         setattr(model, arr_name, arr_val)
+    # Restore public scalar state (dt, frame_stride, residual, scales, ...)
+    # and the private scalars saved by export_model().
+    for k_cfg, v_cfg in cfg.items():
+        if k_cfg.startswith("_") or k_cfg == "device":
+            continue
+        cur = getattr(model, k_cfg, None)
+        if isinstance(cur, (bool, int, float, str)) and isinstance(v_cfg, (bool, int, float, str)):
+            setattr(model, k_cfg, type(cur)(v_cfg) if not isinstance(cur, bool) else bool(v_cfg))
+    for k_priv, v_priv in dict(ckpt.get("private") or {}).items():
+        if hasattr(model, k_priv):
+            setattr(model, k_priv, v_priv)
+    for k_t, v_t in dict(ckpt.get("tensors") or {}).items():
+        cur_t = getattr(model, k_t, None)
+        if isinstance(cur_t, torch.Tensor) and tuple(cur_t.shape) == tuple(v_t.shape):
+            with torch.no_grad():
+                cur_t.copy_(v_t.to(cur_t.device))
+    if cls_name == "ConvLSTMSeq" and "residual" not in cfg:
+        model.residual = False  # checkpoints from before residual prediction
     for k_pub, k_priv in (("dt", "_dt"), ("x_mean", "_x_mean"), ("x_std", "_x_std")):
         if k_pub in cfg and hasattr(model, k_priv) and getattr(model, k_priv) is None:
             setattr(model, k_priv, float(cfg[k_pub]))
