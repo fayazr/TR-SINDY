@@ -17,6 +17,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.4.2, which imports cvxpy (no Android build), so every SINDy method failed
   on the phone. The APK now vendors pure-Python pysindy 1.7.5, and the fit call
   works with both pysindy 1.x and 2.x.
+- **Android: videos were read as 0 x 0 with a single frame.** OpenCV's Android
+  decoder reports no frame count, size or fps, so optical flow used one frame
+  and a guessed 30 fps. The app now reads these from the MP4/MOV file itself
+  (falling back to counting frames), on every platform where the decoder
+  leaves them out.
+- **Prediction ran out of memory on long videos or large ROIs** (8 GB and more
+  for a 520 x 720 ROI over 190 frames, on desktop too). The error statistics
+  are now accumulated frame by frame and the predicted field is disk-backed;
+  the same run peaks below 2 GB.
+- **Prediction was slow:** every frame rebuilt all candidate library terms
+  for every pixel. Only the terms the model kept are evaluated now (same
+  result, 60-140x faster for polynomial libraries; minutes become seconds).
+- **Android: reliability ensembles fit each member on up to 100k sampled rows**
+  (the main fit's size) so they fit in a phone's memory. Desktop is unchanged.
+
+### Tested
+- Full pipeline on an Android 15 emulator (x86_64 build): open video, optical
+  flow, weak SINDy, prediction, reliability (96% coverage for a 95% band) and
+  Granger causality. The PyTorch models are not available on Android; the ML
+  page marks them "needs PyTorch".
 
 ## [3.0.3] - 2026-12-22
 

@@ -381,14 +381,113 @@ def error_metrics(actual_u, actual_v, pred_u, pred_v) -> dict:
     }
 
 
+# Above this many values, whole-field metrics are accumulated frame by frame
+# instead of converting every field to float64 at once (that needs ~10 copies
+# of the field: about 8 GB for a 520x720 ROI over 190 frames, which a phone
+# does not have).
+STREAM_ERRORS_ABOVE = 8_000_000
+_PERCENTILE_SAMPLE = 4_000_000
+
+
+def error_metrics_streamed(u_stack, v_stack, pred_stack) -> dict:
+    """:func:`error_metrics` for (n, h, w) stacks, computed frame by frame.
+
+    Sums, maxima and correlations are exact; the median and 95th percentile
+    come from an evenly strided sample of about four million error values.
+    """
+    n = int(u_stack.shape[0])
+    per_frame = max(1, int(np.prod(u_stack.shape[1:])))
+    stride = max(1, int(np.ceil(n * per_frame / _PERCENTILE_SAMPLE)))
+    keys = ("u", "v", "m")
+    shift = {}
+    S = {k: np.zeros(5) for k in keys}  # sum a, sum b, sum a^2, sum b^2, sum ab
+    cnt = {k: 0 for k in keys}
+    sum_err2 = sum_err = sum_adu = sum_adv = 0.0
+    max_err = 0.0
+    max_mag_a = 0.0
+    total = 0
+    samples = []
+    for f in range(n):
+        au = np.asarray(u_stack[f], dtype=np.float64).ravel()
+        av = np.asarray(v_stack[f], dtype=np.float64).ravel()
+        pu = np.asarray(pred_stack[f, ..., 0], dtype=np.float64).ravel()
+        pv = np.asarray(pred_stack[f, ..., 1], dtype=np.float64).ravel()
+        du = au - pu
+        dv = av - pv
+        err2 = du * du + dv * dv
+        err = np.sqrt(err2)
+        mag_a = np.sqrt(au * au + av * av)
+        mag_p = np.sqrt(pu * pu + pv * pv)
+        sum_err2 += float(np.sum(err2))
+        sum_err += float(np.sum(err))
+        sum_adu += float(np.sum(np.abs(du)))
+        sum_adv += float(np.sum(np.abs(dv)))
+        if err.size:
+            max_err = max(max_err, float(np.max(err)))
+            max_mag_a = max(max_mag_a, float(np.max(mag_a)))
+        total += err.size
+        samples.append(err[::stride].astype(np.float32))
+        for k, (a, b) in zip(keys, ((au, pu), (av, pv), (mag_a, mag_p))):
+            ok = np.isfinite(a) & np.isfinite(b)
+            a, b = a[ok], b[ok]
+            if not a.size:
+                continue
+            if k not in shift:  # shift by the first frame's means for accuracy
+                shift[k] = (float(np.mean(a)), float(np.mean(b)))
+            a = a - shift[k][0]
+            b = b - shift[k][1]
+            S[k] += (np.sum(a), np.sum(b), np.sum(a * a), np.sum(b * b), np.sum(a * b))
+            cnt[k] += a.size
+
+    def _corr(k: str) -> float:
+        c = cnt[k]
+        if c < 2:
+            return 0.0
+        sa, sb, saa, sbb, sab = S[k]
+        va = saa / c - (sa / c) ** 2
+        vb = sbb / c - (sb / c) ** 2
+        if va < 1e-60 or vb < 1e-60:
+            return 1.0 if va < 1e-60 and vb < 1e-60 else 0.0
+        r = (sab / c - (sa / c) * (sb / c)) / np.sqrt(va * vb)
+        return float(np.clip(r, -1.0, 1.0)) if np.isfinite(r) else 0.0
+
+    total = max(total, 1)
+    sample = np.concatenate(samples) if samples else np.zeros(1, np.float32)
+    mse = sum_err2 / total
+    return {
+        "mse": float(mse),
+        "rmse": float(np.sqrt(mse)),
+        "mae": float(sum_adu / total + sum_adv / total) / 2.0,
+        "max_error": float(max_err),
+        "mean_error": float(sum_err / total),
+        "median_error": float(np.median(sample)),
+        "p95_error": float(np.percentile(sample, 95)),
+        "correlation_u": _corr("u"),
+        "correlation_v": _corr("v"),
+        "correlation_mag": _corr("m"),
+        "nrmse": float(np.sqrt(mse) / (max_mag_a + 1e-30)),
+    }
+
+
+def error_metrics_stack(u_stack, v_stack, pred_stack) -> dict:
+    """Whole-run error metrics; streamed when the fields are large."""
+    if int(np.prod(u_stack.shape)) > STREAM_ERRORS_ABOVE:
+        return error_metrics_streamed(u_stack, v_stack, pred_stack)
+    return error_metrics(
+        np.asarray(u_stack), np.asarray(v_stack), pred_stack[..., 0], pred_stack[..., 1]
+    )
+
+
 def per_frame_errors(u_stack, v_stack, pred_stack) -> dict:
     """Per-frame RMSE / MSE / MAE time series."""
     rmses, mses, maes = [], [], []
     for f in range(u_stack.shape[0]):
-        m = error_metrics(u_stack[f], v_stack[f], pred_stack[f, ..., 0], pred_stack[f, ..., 1])
-        rmses.append(m["rmse"])
-        mses.append(m["mse"])
-        maes.append(m["mae"])
+        du = np.asarray(u_stack[f], dtype=np.float64) - np.asarray(pred_stack[f, ..., 0], dtype=np.float64)
+        dv = np.asarray(v_stack[f], dtype=np.float64) - np.asarray(pred_stack[f, ..., 1], dtype=np.float64)
+        mse = float(np.mean(du * du + dv * dv))
+        rmses.append(float(np.sqrt(mse)))
+        mses.append(mse)
+        maes.append(float(np.mean(np.abs(du)) + np.mean(np.abs(dv))) / 2.0)
     return {"rmse": np.array(rmses), "mse": np.array(mses), "mae": np.array(maes)}
 
 

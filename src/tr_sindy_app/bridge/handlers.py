@@ -24,6 +24,7 @@ from .. import (
     sindy_core,
 )
 from . import plots
+from .. import videoprobe
 
 DEFAULT_SETTINGS = {
     "mmap_dir": "",
@@ -392,10 +393,10 @@ class SindySession:
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video: {path}")
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        vp = videoprobe.probe(path, cap)
+        width, height = vp["width"], vp["height"]
+        fps = float(vp["fps"])
+        frame_count = int(vp["frame_count"])
         ret, frame = cap.read()
         cap.release()
         if not ret or frame is None:
@@ -422,6 +423,7 @@ class SindySession:
             "height": height,
             "fps": fps,
             "frame_count": frame_count,
+            "fps_guessed": bool(vp["fps_guessed"]),
             "first_frame_png": png_path,
             "default_roi": [0, 0, width, height],
         }
@@ -1063,7 +1065,18 @@ class SindySession:
             # In free-rollout mode (free_rollout=True), integrate purely from
             # V_pred[0] = V[0] using spatial derivatives of V_pred[f-1], with
             # safe clipping at 10 * max(|V_flow|) to guard unstable models.
-            pred_arr = np.empty((n, h, w, 2), dtype=np.float32)
+            # Disk-backed like the flow fields, so a phone can page it out
+            # (572 MB for a 520x720 ROI over 190 frames).  A fresh name per
+            # run: an earlier map may still be open (locked on Windows).
+            self._plot_seq += 1
+            pred_path = os.path.join(self.temp_dir, "mmaps", f"pred_{self._plot_seq:04d}.dat")
+            os.makedirs(os.path.dirname(pred_path), exist_ok=True)
+            old_pred = getattr(self, "_pred_path", "")
+            self.pred = None
+            if old_pred:
+                optical_flow._safe_remove(old_pred)
+            self._pred_path = pred_path
+            pred_arr = np.memmap(pred_path, dtype=np.float32, mode="w+", shape=(n, h, w, 2))
             prev_a: Optional[np.ndarray] = None
             deriv_sq_sum = 0.0
             deriv_count = 0
@@ -1233,9 +1246,7 @@ class SindySession:
 
             self.pred = pred_arr
 
-            overall = analysis.error_metrics(
-                np.asarray(u), np.asarray(v), self.pred[..., 0], self.pred[..., 1]
-            )
+            overall = analysis.error_metrics_stack(u, v, self.pred)
             overall["derivative_rmse"] = float(np.sqrt(deriv_sq_sum / max(deriv_count, 1)))
             pf = analysis.per_frame_errors(u, v, self.pred)
             self.last_errors = {
@@ -2668,10 +2679,10 @@ class SindySession:
         if self.video_file and os.path.exists(self.video_file):
             cap = cv2.VideoCapture(self.video_file)
             if cap.isOpened():
-                width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-                height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-                frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                vp = videoprobe.probe(self.video_file, cap)
+                width, height = vp["width"], vp["height"]
+                fps = float(vp["fps"])
+                frame_count = int(vp["frame_count"])
                 ret, frame = cap.read()
                 cap.release()
                 if ret and frame is not None:

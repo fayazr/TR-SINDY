@@ -31,6 +31,8 @@ Pure numpy apart from the SINDy fits; usable headless (CLI) and from the UI.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from dataclasses import replace
 from typing import Any, Callable, Optional
 
@@ -118,6 +120,11 @@ def _model_terms(model) -> tuple[np.ndarray, list[str]]:
     return coefs, names
 
 
+# Embedded Python on Android (Chaquopy) sets ANDROID_DATA; desktop never does.
+ON_ANDROID = bool(os.environ.get("ANDROID_DATA")) or hasattr(sys, "getandroidapilevel")
+ANDROID_MEMBER_ROWS = 100_000
+
+
 def sindy_reliability(
     u,
     v,
@@ -178,7 +185,13 @@ def sindy_reliability(
     test_frames = np.arange(n_train, n)
 
     # ---- ensemble fits (frame bootstrap) ----
-    member_cfg = replace(cfg, batch_size=max(int(cfg.batch_size), fit_frames.size * P + 1))
+    member_rows = max(int(cfg.batch_size), fit_frames.size * P + 1)
+    if ON_ANDROID:
+        # Phones cannot hold every member's full design matrix (about 2 GB for
+        # 250k rows); fit each member on a random subsample of the size the
+        # main SINDy fit uses.
+        member_rows = min(fit_frames.size * P + 1, ANDROID_MEMBER_ROWS)
+    member_cfg = replace(cfg, batch_size=member_rows)
     A = np.empty((n_models, n, P, 2), dtype=np.float64)
     coef_list: list[np.ndarray] = []
     models: list[Any] = []

@@ -232,7 +232,7 @@ def export_pdf_report(
     """Multi-page PDF: summary with calibration, errors, vorticity, UQ and OOD."""
     from matplotlib.backends.backend_pdf import PdfPages
 
-    from .analysis import error_metrics, per_frame_errors, vorticity
+    from .analysis import error_metrics_stack, per_frame_errors, vorticity
 
     n = u_mmap.shape[0]
     meta = metadata or {}
@@ -255,7 +255,7 @@ def export_pdf_report(
             lines.append(f"  video: {os.path.basename(str(proj.get('video_file') or meta.get('video_file')))}")
         lines.append("")
         if has_prediction:
-            overall = error_metrics(np.asarray(u_mmap), np.asarray(v_mmap), pred[..., 0], pred[..., 1])
+            overall = error_metrics_stack(u_mmap, v_mmap, pred)
             lines.append("Prediction error (SINDy, m/s)")
             for k, v in overall.items():
                 lines.append(f"  {k}: {v:.5g}")

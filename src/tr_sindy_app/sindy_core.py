@@ -590,6 +590,40 @@ def integrate_velocity_step(
     return u_pred, v_pred
 
 
+def _sparse_polynomial_terms(model, n_inputs: int):
+    """(coef, powers) of the active terms when the model is a plain polynomial
+    library, else None.
+
+    The fitted model is linear in its library terms, so the prediction is the
+    sum of the few active terms.  Evaluating only those is far faster than
+    building every candidate term (pysindy 1.x builds each one through a slow
+    array wrapper; hundreds of terms for every pixel of every frame).
+    """
+    try:
+        lib = model.feature_library
+        if type(lib).__name__ != "PolynomialLibrary":
+            return None
+        powers = np.asarray(lib.powers_, dtype=np.int64)
+        coef = np.asarray(model.coefficients(), dtype=np.float64)
+        if powers.ndim != 2 or powers.shape[1] != n_inputs or coef.shape[1] != powers.shape[0]:
+            return None
+        active = np.flatnonzero(np.any(coef != 0.0, axis=0))
+        return coef[:, active], powers[active]
+    except Exception:
+        return None
+
+
+def _predict_sparse(terms, X: np.ndarray) -> np.ndarray:
+    coef, powers = terms
+    out = np.zeros((X.shape[0], coef.shape[0]), dtype=np.float64)
+    for j in range(powers.shape[0]):
+        term = np.ones(X.shape[0], dtype=np.float64)
+        for i in np.flatnonzero(powers[j]):
+            term *= X[:, i] ** int(powers[j, i])
+        out += term[:, None] * coef[:, j]
+    return out
+
+
 def predict_sindy(
     model, X: np.ndarray, batch_size: int = 100_000, flip: bool = True, progress_cb=None
 ) -> np.ndarray:
@@ -598,9 +632,11 @@ def predict_sindy(
     total = X.shape[0]
     out = np.empty((total, 2), np.float32)
     n_batches = math.ceil(total / batch_size)
+    terms = _sparse_polynomial_terms(model, X.shape[1])
     for b in range(n_batches):
         b0, b1 = b * batch_size, min((b + 1) * batch_size, total)
-        pred = model.predict(np.asarray(X[b0:b1], dtype=np.float64))
+        Xb = np.asarray(X[b0:b1], dtype=np.float64)
+        pred = _predict_sparse(terms, Xb) if terms is not None else model.predict(Xb)
         if flip:
             pred = pred * -1.0
         out[b0:b1] = np.asarray(pred, dtype=np.float32)

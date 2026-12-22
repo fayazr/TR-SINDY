@@ -26,6 +26,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from . import videoprobe
 from ._logging import get_logger
 
 log = get_logger(__name__)
@@ -466,8 +467,9 @@ def process_video(
     cap = cv2.VideoCapture(video_file)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video: {video_file}")
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    _vp = videoprobe.probe(video_file, cap)
+    total = int(_vp["frame_count"])
+    fps = float(_vp["fps"])
     n_frames = max(total - 1, 1)
 
     ret, prev_full = cap.read()
