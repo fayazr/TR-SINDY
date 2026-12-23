@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${TR_VERSION:-3.0.6}"
+VERSION="${TR_VERSION:-3.0.7}"
 PY_WIN_VER="${TR_PY_WIN_VER:-3.12.9}"
 WINDIR="$ROOT/build/windows"
 CACHE="$ROOT/build/.cache"

@@ -367,7 +367,7 @@ class SindySession:
             "torch_available": ml_models.torch_available(),
             "gpu_available": ml_models.gpu_available(),
             "temp_dir": self.temp_dir,
-            "presets": project.list_presets(),
+            "presets": self._usable_presets(),
             "recent": project.load_recent(),
         }
 
@@ -2815,8 +2815,21 @@ class SindySession:
     # ------------------------------------------------------------------
     #  Presets & Projects
     # ------------------------------------------------------------------
-    def rpc_list_presets(self, params: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _usable_presets() -> list[str]:
+        """Preset names; the Android app leaves out those whose flow backend is not in the APK."""
         names = project.list_presets()
+        if os.environ.get("TR_ANDROID") != "1":
+            return names
+        backends = optical_flow.available_backends()
+        return [
+            n
+            for n in names
+            if project.load_preset(n).optical_flow.get("backend", "farneback") in backends
+        ]
+
+    def rpc_list_presets(self, params: dict[str, Any]) -> dict[str, Any]:
+        names = self._usable_presets()
         items = []
         for nm in names:
             try:

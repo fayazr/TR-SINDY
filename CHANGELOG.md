@@ -5,6 +5,21 @@ All notable changes to Turbulence Realm — SINDy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.7] - 2026-12-23 (Android)
+
+### Fixed
+- **Swiping stopped scrolling after a dialog opened.** The dialog received the
+  finger's release, so the page behind it ignored every later touch.
+- **Save dialogs fit the screen.** The Save button was partly cut off at the
+  right edge. Dialogs also start in the Download folder.
+- **Back closes an open dropdown** instead of leaving the app.
+- **Readable file names.** Save dialogs suggest a name based on the video instead
+  of the picker's encoded address.
+- Android no longer offers what the APK cannot do: HDF5 and Parquet export, the
+  Inference page (needs PyTorch) and the RAFT preset. The animation is labelled
+  GIF, which is what it always saved.
+- A long file path in the Export status no longer widens the page.
+
 ## [3.0.6] - 2026-12-22 (Android)
 
 ### Changed

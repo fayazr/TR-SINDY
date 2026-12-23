@@ -125,7 +125,7 @@ class TestBridgeHandlers:
 
             # 8. ML models (causal & ensemble work without torch)
             ml_list = sess.dispatch("get_ml_models", {})
-            assert len(ml_list["models"]) == 9
+            assert len(ml_list["models"]) == 12
             causal = sess.dispatch("run_ml_model", {"model_key": "causal", "params": {"max_lag": 2}})
             assert "granger_u_to_v" in causal["metrics"]
             ens = sess.dispatch("run_ml_model", {"model_key": "ensemble", "params": {"n_models": 2, "threshold": 0.05}})

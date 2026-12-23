@@ -61,6 +61,7 @@ var _backend_lbl: Label
 
 # Dialogs
 var _file_dialog: FileDialog
+var _video_name := ""   # names the files suggested in save dialogs
 var _file_cb: Callable
 var _roi_dialog: RoiDialog
 var _settings_dialog: SettingsDialog
@@ -392,7 +393,8 @@ func _build_phone_shell() -> void:
 	_phone_box.add_child(_phone_nav)
 
 	_phone_sheet = MobileUi.Sheet.new("More")
-	_phone_sheet.add_row("Inference", "Run a trained model on new frames", func() -> void: _select_page(4))
+	if not OS.has_feature("android"):   # needs a PyTorch model; there is no PyTorch in the APK
+		_phone_sheet.add_row("Inference", "Run a trained model on new frames", func() -> void: _select_page(4))
 	_phone_sheet.add_row("Export", "Data, figures and project files", func() -> void: _select_page(5))
 	_phone_sheet.add_row("Settings", "Storage, default backend, auto-save", _open_settings)
 	_phone_sheet.add_row("About Drishti Vision", "Version, downloads, disclaimer", func() -> void: MobileUi.popup_fit(_help_dialog))
@@ -1017,11 +1019,12 @@ func _handle_job_done(job: String, res: Dictionary) -> void:
 #  Actions
 # ------------------------------------------------------------------
 func _pick_file(mode: FileDialog.FileMode, filters: PackedStringArray, cb: Callable) -> void:
+	var ext := str(filters[0]).get_slice(";", 0).strip_edges().trim_prefix("*") if filters.size() > 0 else ""
 	_file_cb = cb
 	_file_dialog.file_mode = mode
 	_file_dialog.filters = filters
 	if _phone:
-		MobileUi.popup_file(_file_dialog, filters.size() > 0 and str(filters[0]).contains("mp4"))
+		MobileUi.popup_file(_file_dialog, ext.contains("mp4"), MobileUi.suggest_name(_video_name, ext, "drishti"))
 	else:
 		_file_dialog.popup_centered_ratio(0.65)
 
@@ -1038,6 +1041,7 @@ func _open_video_path(path: String, auto_run: bool) -> void:
 		var cached := str(Engine.get_singleton("TRPython").copyUriToCache(path))
 		if cached != "":
 			resolved_path = cached
+	_video_name = resolved_path.get_file()
 	_set_status("Opening %s…" % resolved_path.get_file(), UiTheme.ACCENT)
 	_backend.call_rpc("open_video", {"path": resolved_path}, func(r: Dictionary, err: Dictionary) -> void:
 		if not err.is_empty():

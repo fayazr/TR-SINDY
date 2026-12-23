@@ -471,6 +471,12 @@ class TouchScroller extends Node:
 		if ev is InputEventScreenTouch:
 			var st := ev as InputEventScreenTouch
 			if st.pressed:
+				# A button that opens a dialog on release sends that release to the dialog's
+				# window, so this scroller never sees it. The same finger pressing again means
+				# the old touch is over; without this, scrolling stays dead.
+				if st.index == _active_finger:
+					_dragging = false
+					_on_release()
 				if _active_finger == -1:
 					_on_press(st.index, st.position)
 			elif st.index == _active_finger:
@@ -655,6 +661,16 @@ static func popup_fit(win: Window) -> void:
 
 ## Closes the top-most visible embedded dialog under `host`; true if one was closed (Back).
 static func close_top_dialog(host: Node) -> bool:
+	# An open dropdown closes first; it sits inside its button, not directly under the host.
+	for n in host.find_children("*", "PopupMenu", true, false):
+		if (n as PopupMenu).visible:
+			(n as PopupMenu).hide()
+			return true
+	for n in host.find_children("*", "OptionButton", true, false):
+		var menu := (n as OptionButton).get_popup()
+		if menu.visible:
+			menu.hide()
+			return true
 	for i in range(host.get_child_count() - 1, -1, -1):
 		var c := host.get_child(i)
 		if c is Window and (c as Window).visible:
@@ -683,13 +699,54 @@ static func phone_file_dialog(fd: FileDialog) -> void:
 	fd.display_mode = FileDialog.DISPLAY_LIST
 
 
+## Phone: hides the parts of Godot's file dialog that make it wider than the screen (the
+## "Path:" caption and storage menu, and the type menu when there is only one type).
+static func _slim_file_dialog(fd: FileDialog) -> void:
+	var name_edit := fd.get_line_edit()
+	for n in fd.get_vbox().find_children("*", "", true, false):
+		if n is MenuButton:
+			(n as MenuButton).visible = false
+		elif n is Label and (n as Label).get_parent() == fd.get_vbox().get_child(0):
+			(n as Label).visible = false
+		elif n is OptionButton and n.get_parent() == name_edit.get_parent():
+			var types := n as OptionButton
+			types.fit_to_longest_item = false
+			types.clip_text = true
+			types.custom_minimum_size.x = 96.0
+			types.visible = fd.filters.size() > 1
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+## A short file name for a save dialog, taken from the opened video ("Bubbles1.mp4" with
+## "_tracks.csv" gives "Bubbles1_tracks.csv"). Names with no meaning use `fallback`.
+static func suggest_name(video_path: String, suffix: String, fallback: String) -> String:
+	var stem := video_path.uri_decode().get_file().get_slice(":", video_path.uri_decode().get_file().get_slice_count(":") - 1).get_basename()
+	var clean := ""
+	for ch in stem:
+		clean += ch if (ch.is_valid_identifier() or ch.is_valid_int() or ch == "-") else "_"
+	clean = clean.lstrip("_").left(40)
+	if clean == "" or clean.is_valid_int() or clean.begins_with("picked_"):
+		clean = fallback
+	return clean + suffix
+
+
+## Phone save and folder dialogs start in Download, not in the picker's last content:// URI.
+static func _start_folder(fd: FileDialog) -> void:
+	if not OS.has_feature("android"):
+		return
+	var dl := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	var cur := fd.current_dir
+	if dl != "" and (not cur.begins_with(dl.get_base_dir() + "/") or not DirAccess.dir_exists_absolute(cur)):
+		fd.current_dir = dl
+
+
 ## Shows a file dialog filling the screen between the system bars. Opening a video uses the
 ## native Android picker (it returns a content:// URI the app copies into its cache).
-static func popup_file(fd: FileDialog, native_open: bool) -> void:
+static func popup_file(fd: FileDialog, native_open: bool, save_name: String = "") -> void:
 	if not is_phone():
 		fd.popup_centered_ratio(0.65)
 		return
-	fd.use_native_dialog = native_open and OS.has_feature("android") and fd.file_mode == FileDialog.FILE_MODE_OPEN_FILE
+	fd.use_native_dialog = native_open and OS.has_feature("android") and fd.file_mode in [FileDialog.FILE_MODE_OPEN_FILE, FileDialog.FILE_MODE_OPEN_FILES]
 	if fd.use_native_dialog:
 		fd.popup_centered()
 		return
@@ -699,4 +756,8 @@ static func popup_file(fd: FileDialog, native_open: bool) -> void:
 	var bottom: float = vp.y - ins["bottom"] - 22.0
 	fd.min_size = Vector2i(0, 0)
 	install_touch_scroll(fd)
+	_start_folder(fd)
+	if fd.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+		fd.current_file = save_name
+	_slim_file_dialog(fd)
 	fd.popup(Rect2i(Vector2i(22, int(top)), Vector2i(int(vp.x - 44.0), int(bottom - top))))

@@ -52,6 +52,8 @@ func _build_ui() -> void:
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(t)
 	_status_lbl = UiKit.caption_label("Run optical flow to enable exports.")
+	if MobileUi.is_phone():   # a saved file's long path must not widen the page
+		_status_lbl.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	head.add_child(_status_lbl)
 	ev.add_child(head)
 
@@ -71,6 +73,11 @@ func _build_ui() -> void:
 		["Image sequence", "Processed grayscale PNG frames", "images", true, ""],
 		["MP4 animation", "Quiver overlay video via FFmpeg", "animation", false, "*.mp4"],
 	]
+
+	if OS.has_feature("android"):
+		# The APK has no h5py, pyarrow or FFmpeg.
+		specs = specs.filter(func(sp: Array) -> bool: return not (sp[2] in ["hdf5", "parquet"]))
+		specs[-1] = ["GIF animation", "Quiver overlay as an animated GIF", "animation", false, "*.gif"]
 
 	for sp in specs:
 		var tile := UiKit.make_inset(14, 14)
