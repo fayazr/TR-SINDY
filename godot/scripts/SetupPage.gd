@@ -16,13 +16,16 @@ signal preset_selected(name: String)
 var _layout: BoxContainer
 var _left_card: PanelContainer
 var _left_scroll: ScrollContainer
+var _right_scroll: ScrollContainer
 var _flow_section_lbl: Label
 var _sindy_section_lbl: Label
 var _right_col: VBoxContainer
 var _bottom_row: BoxContainer
 var _prev_card: PanelContainer
+var _img_inset: PanelContainer
 var _chart_card: PanelContainer
 var _eq_card: PanelContainer
+var _preview_on_top := false
 
 # Left controls
 var _video_lbl: Label
@@ -255,16 +258,16 @@ func _build_ui() -> void:
 	lv.add_child(diag_btns)
 
 	# --- Right results area (scrollable) ---
-	var right_scroll := ScrollContainer.new()
-	right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_layout.add_child(right_scroll)
+	_right_scroll = ScrollContainer.new()
+	_right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_layout.add_child(_right_scroll)
 
 	_right_col = VBoxContainer.new()
 	_right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_right_col.add_theme_constant_override("separation", 12)
-	right_scroll.add_child(_right_col)
+	_right_scroll.add_child(_right_col)
 
 	# KPI Card
 	var kpi_card := UiKit.make_card(18, 14)
@@ -294,17 +297,17 @@ func _build_ui() -> void:
 	pv.add_theme_constant_override("separation", 8)
 	_prev_card.add_child(pv)
 	pv.add_child(UiKit.section_title("Live flow preview"))
-	var img_inset := UiKit.make_inset(14, 6)
-	img_inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	img_inset.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	img_inset.custom_minimum_size = Vector2(0, 360)
-	pv.add_child(img_inset)
+	_img_inset = UiKit.make_inset(14, 6)
+	_img_inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_img_inset.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_img_inset.custom_minimum_size = Vector2(0, 360)
+	pv.add_child(_img_inset)
 	_preview_img = TextureRect.new()
 	_preview_img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_preview_img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_preview_img.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preview_img.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	img_inset.add_child(_preview_img)
+	_img_inset.add_child(_preview_img)
 	_preview_caption = UiKit.caption_label("Open a video and run optical flow to inspect the velocity field.")
 	pv.add_child(_preview_caption)
 
@@ -362,25 +365,52 @@ func _make_mono_view(placeholder: String) -> RichTextLabel:
 
 
 func focus_section(section: String) -> void:
-	if _left_scroll == null:
-		return
-	if section == "flow" and _flow_section_lbl != null:
-		_left_scroll.scroll_vertical = maxi(0, int(_flow_section_lbl.position.y) - 8)
-	elif section == "sindy" and _sindy_section_lbl != null:
-		_left_scroll.scroll_vertical = maxi(0, int(_sindy_section_lbl.position.y) - 8)
+	var target: Control = null
+	if section == "flow":
+		target = _flow_section_lbl
+	elif section == "sindy":
+		target = _sindy_section_lbl
 		if _tabs != null:
 			_tabs.current_tab = 0
+	if target == null:
+		return
+	var outer: ScrollContainer = get_node_or_null("PhoneScroll")
+	if outer != null and outer.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		var y_off := int(target.global_position.y - outer.global_position.y) + outer.scroll_vertical - 8
+		outer.scroll_vertical = maxi(0, y_off)
+	elif _left_scroll != null:
+		_left_scroll.scroll_vertical = maxi(0, int(target.position.y) - 8)
+
+
+func show_preview_top(on: bool) -> void:
+	_preview_on_top = on
+	_apply_phone_order()
+	var outer: ScrollContainer = get_node_or_null("PhoneScroll")
+	if outer != null:
+		outer.scroll_vertical = 0
+
+
+func _apply_phone_order() -> void:
+	var phone_portrait := _layout.vertical and MobileUi.is_phone()
+	if phone_portrait and _preview_on_top:
+		_layout.move_child(_right_scroll, 0)
+		_right_col.move_child(_prev_card, 0)
+	else:
+		_layout.move_child(_left_card, 0)
+		_right_col.move_child(_prev_card, 1)
 
 
 func set_mobile(is_mobile: bool) -> void:
 	_layout.vertical = is_mobile
 	_bottom_row.vertical = is_mobile
 	_left_card.custom_minimum_size = Vector2(0, 260) if is_mobile else Vector2(330, 0)
-	_prev_card.custom_minimum_size = Vector2(0, 320) if is_mobile else Vector2(0, 440)
+	_prev_card.custom_minimum_size = Vector2(0, 290) if is_mobile else Vector2(0, 440)
+	_img_inset.custom_minimum_size = Vector2(0, 220) if is_mobile else Vector2(0, 360)
 	_chart_card.custom_minimum_size = Vector2(0, 240) if is_mobile else Vector2(280, 260)
 	_eq_card.custom_minimum_size = Vector2(0, 220) if is_mobile else Vector2(280, 260)
 	_kpi_grid.columns = 2 if is_mobile else 4
 	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
+	_apply_phone_order()
 
 
 func set_backends(backends: Array) -> void:

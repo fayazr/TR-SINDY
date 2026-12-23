@@ -189,8 +189,9 @@ func set_mobile(is_mobile: bool) -> void:
 	_left_card.custom_minimum_size = Vector2(0, 0) if is_mobile else Vector2(350, 0)
 	_kpi_grid.columns = 2 if is_mobile else 3
 	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
-	# Phone: results lead, the controls follow underneath.
-	_layout.move_child(_left_card, -1 if (is_mobile and MobileUi.is_phone()) else 0)
+	# Phone: keep model selector & Train button at the top until a model is evaluated.
+	if not (is_mobile and MobileUi.is_phone()):
+		_layout.move_child(_left_card, 0)
 
 
 func set_flow_available(ok: bool) -> void:
@@ -208,12 +209,22 @@ func set_busy(busy: bool) -> void:
 func load_specs(res: Dictionary) -> void:
 	_torch_ok = bool(res.get("torch_available", false))
 	var gpu_ok := bool(res.get("gpu_available", false))
+	var android_no_torch := OS.has_feature("android") and not _torch_ok
 	if _torch_ok:
 		UiKit.set_badge_state(_torch_badge, "CUDA GPU" if gpu_ok else "PyTorch CPU", "done")
+	elif android_no_torch:
+		UiKit.set_badge_state(_torch_badge, "On-device ML", "done")
 	else:
-		UiKit.set_badge_state(_torch_badge, "PyTorch optional", "warn")
+		UiKit.set_badge_state(_torch_badge, "NumPy / sklearn", "done")
+	if android_no_torch and _export_btn != null:
+		_export_btn.visible = false
 
-	_specs = res.get("models", [])
+	var raw_specs: Array = res.get("models", [])
+	_specs = []
+	for sp in raw_specs:
+		if android_no_torch and bool(sp.get("requires_torch", false)):
+			continue
+		_specs.append(sp)
 	_model_opt.clear()
 	for sp in _specs:
 		var suffix := ""
@@ -221,11 +232,11 @@ func load_specs(res: Dictionary) -> void:
 			suffix = " (needs PyTorch)"
 		_model_opt.add_item(str(sp.get("name", "")) + suffix)
 	if not _specs.is_empty():
-		# Default to Granger/Causal SINDy if torch isn't installed so user can run immediately
+		# Default to POD-Ridge surrogate if torch isn't installed so user can train immediately
 		var def_idx := 0
 		if not _torch_ok:
 			for i in _specs.size():
-				if str(_specs[i].get("key", "")) == "causal":
+				if str(_specs[i].get("key", "")) == "pod_ridge":
 					def_idx = i
 					break
 		_model_opt.select(def_idx)
@@ -325,4 +336,9 @@ func on_ml_result(res: Dictionary) -> void:
 		for out_k in ct.keys():
 			_log_view.text += "\n%s ← %s" % [str(out_k), str(ct[out_k])]
 
-	_export_btn.disabled = (key in ["causal", "ensemble"])
+	_export_btn.disabled = (key in ["causal", "ensemble", "pod_ridge", "mlp_surrogate", "rf_sensor"])
+	if _layout.vertical and MobileUi.is_phone():
+		_layout.move_child(_left_card, -1)
+		var outer: ScrollContainer = get_node_or_null("PhoneScroll")
+		if outer != null:
+			outer.scroll_vertical = 0

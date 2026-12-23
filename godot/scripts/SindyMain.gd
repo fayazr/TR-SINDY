@@ -398,6 +398,7 @@ func _build_phone_shell() -> void:
 	_phone_sheet.add_row("About Drishti Vision", "Version, downloads, disclaimer", func() -> void: MobileUi.popup_fit(_help_dialog))
 	_phone_sheet.closed.connect(func() -> void: MobileUi.nav_select(_phone_nav, PAGE_TO_TAB[_current_page]))
 	add_child(_phone_sheet)
+	MobileUi.install_touch_scroll(self)
 
 
 func _on_phone_tab(tab: int) -> void:
@@ -1000,7 +1001,7 @@ func _handle_job_done(job: String, res: Dictionary) -> void:
 		"ml":
 			_ml_page.on_ml_result(res)
 			var mkey := str(res.get("model_key", ""))
-			if not (mkey in ["causal", "ensemble"]):
+			if not (mkey in ["causal", "ensemble", "pod_ridge", "mlp_surrogate", "rf_sensor"]):
 				_infer_page.set_last_trained_available(true)
 			_set_status("ML evaluation complete.", UiTheme.SUCCESS)
 		"inference":
@@ -1047,6 +1048,8 @@ func _open_video_path(path: String, auto_run: bool) -> void:
 		_n_frames = 0
 		_roi_dialog.clear_calibration_line()
 		_setup_page.on_video_loaded(r, _calib_m / maxf(_calib_px, 1e-6))
+		if _phone:
+			_setup_page.show_preview_top(false)
 		_viz_page.set_flow_available(0)
 		_rel_page.set_flow_available(0)
 		_rel_page.clear_results()
@@ -1123,6 +1126,9 @@ func _run_full_pipeline() -> void:
 
 
 func _run_optical_flow(cfg: Dictionary) -> void:
+	if _phone:
+		_select_page(0)
+		_setup_page.show_preview_top(true)
 	UiKit.set_badge_state(_step_flow, "① Flow", "active")
 	_set_busy(true, "Running optical flow…")
 	_backend.call_rpc("run_optical_flow", {"config": cfg, "async": true}, func(_r: Dictionary, err: Dictionary) -> void:

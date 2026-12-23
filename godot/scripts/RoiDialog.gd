@@ -106,11 +106,13 @@ func _init() -> void:
 	root.add_child(_hint_lbl)
 
 	var frame_card := UiKit.make_inset(14, 6)
-	frame_card.custom_minimum_size = Vector2(0, 300) if phone else Vector2(720, 380)
+	frame_card.custom_minimum_size = Vector2(0, 272) if phone else Vector2(720, 380)
+	frame_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	frame_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(frame_card)
 
 	_preview_wrap = Control.new()
+	_preview_wrap.custom_minimum_size = Vector2(0, 260) if phone else Vector2(708, 368)
 	_preview_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_preview_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preview_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -123,10 +125,12 @@ func _init() -> void:
 	_preview_wrap.add_child(_img_rect)
 
 	_overlay = Control.new()
+	_overlay.name = "RoiOverlay"
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_overlay.mouse_default_cursor_shape = Control.CURSOR_CROSS
 	_overlay.draw.connect(_draw_overlay)
+	_overlay.resized.connect(_overlay.queue_redraw)
 	_overlay.gui_input.connect(_on_overlay_input)
 	_preview_wrap.add_child(_overlay)
 
@@ -259,8 +263,16 @@ func open_for_video(png_path: String, w: int, h: int, roi: Array, c_px: float, c
 	_px_spin.value = maxf(c_px, 1.0)
 	_m_spin.value = maxf(c_m, 0.0001)
 	_update_scale_label()
-	_overlay.queue_redraw()
 	MobileUi.popup_fit(self)
+	_overlay.queue_redraw()
+	call_deferred("_refresh_preview")
+
+
+func _refresh_preview() -> void:
+	if _img_rect != null:
+		_img_rect.queue_redraw()
+	if _overlay != null:
+		_overlay.queue_redraw()
 
 
 func _update_scale_label() -> void:

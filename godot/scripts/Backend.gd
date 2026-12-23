@@ -321,9 +321,10 @@ func _fail(msg: String) -> void:
 
 func _android_backend_error() -> String:
 	if OS.has_feature("android") and Engine.has_singleton("TRPython"):
-		var plug: Object = Engine.get_singleton("TRPython")
-		if plug.has_method("backend_error"):
-			return str(plug.call("backend_error"))
+		# JNI singletons do not report their methods to has_method(); our plugin always has backend_error.
+		var v: Variant = Engine.get_singleton("TRPython").call("backend_error")
+		if v is String:
+			return v
 	return ""
 
 

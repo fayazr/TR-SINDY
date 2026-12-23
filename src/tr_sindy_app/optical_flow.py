@@ -18,6 +18,7 @@ All backends return a flow array of shape (H, W, 2) in (x, y) pixel units.
 from __future__ import annotations
 
 import gc
+import math
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -73,10 +74,29 @@ def has_torch() -> bool:
 #  Single-pair flow estimators
 # ---------------------------------------------------------------------
 def farneback(prev_gray, curr_gray, params: Optional[dict] = None) -> np.ndarray:
-    p = dict(pyr_scale=0.3, levels=7, winsize=21, iterations=7, poly_n=7, poly_sigma=1.1, flags=0)
+    a = np.ascontiguousarray(prev_gray, dtype=np.uint8)
+    b = np.ascontiguousarray(curr_gray, dtype=np.uint8)
+    h, w = a.shape[:2]
+    min_dim = max(min(h, w), 1)
+    if os.environ.get("TR_ANDROID") == "1":
+        # Safe pyramid levels & window size for OpenCV 4.5 arm64 NEON kernels.
+        safe_levels = max(1, min(3, int(math.log2(max(min_dim, 32) / 16.0))))
+        safe_win = max(5, min(15, (min_dim // 4) | 1))
+        p = dict(
+            pyr_scale=0.5,
+            levels=safe_levels,
+            winsize=safe_win,
+            iterations=3,
+            poly_n=5,
+            poly_sigma=1.1,
+            flags=0,
+        )
+    else:
+        safe_levels = max(1, min(7, int(math.log(max(min_dim, 16) / 8.0) / math.log(1.0 / 0.3))))
+        p = dict(pyr_scale=0.3, levels=safe_levels, winsize=21, iterations=7, poly_n=7, poly_sigma=1.1, flags=0)
     if params:
         p.update(params)
-    return cv2.calcOpticalFlowFarneback(prev_gray, curr_gray, None, **p)
+    return cv2.calcOpticalFlowFarneback(a, b, None, **p)
 
 
 def lucas_kanade(
@@ -331,24 +351,31 @@ def forward_backward_error(prev_gray, curr_gray, flow: np.ndarray) -> np.ndarray
     Computes flow from curr->prev and measures the endpoint mismatch.
     Returns an (H, W) array of endpoint errors in pixels.
     """
+    a = np.ascontiguousarray(curr_gray, dtype=np.uint8)
+    b = np.ascontiguousarray(prev_gray, dtype=np.uint8)
+    h, w = flow.shape[:2]
+    min_dim = max(min(h, w), 1)
+    safe_levels = max(1, min(3 if os.environ.get("TR_ANDROID") == "1" else 5, int(math.log2(max(min_dim, 32) / 16.0))))
+    safe_win = max(5, min(15, (min_dim // 4) | 1))
     fb = cv2.calcOpticalFlowFarneback(
-        curr_gray,
-        prev_gray,
+        a,
+        b,
         None,
-        pyr_scale=0.3,
-        levels=5,
-        winsize=15,
+        pyr_scale=0.5 if os.environ.get("TR_ANDROID") == "1" else 0.3,
+        levels=safe_levels,
+        winsize=safe_win,
         iterations=3,
         poly_n=5,
         poly_sigma=1.1,
         flags=0,
     )
-    h, w = flow.shape[:2]
     xs, ys = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     fwd = flow.astype(np.float32, copy=False)
+    fwd_u = np.ascontiguousarray(fwd[..., 0], dtype=np.float32)
+    fwd_v = np.ascontiguousarray(fwd[..., 1], dtype=np.float32)
     # Warp backward flow to the forward-displaced pixel (x + u_fwd, y + v_fwd)
-    map_x = xs + fwd[..., 0]
-    map_y = ys + fwd[..., 1]
+    map_x = xs + fwd_u
+    map_y = ys + fwd_v
     fb_warped = cv2.remap(
         fb.astype(np.float32, copy=False),
         map_x,
@@ -356,14 +383,18 @@ def forward_backward_error(prev_gray, curr_gray, flow: np.ndarray) -> np.ndarray
         cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    err = np.sqrt((fwd[..., 0] + fb_warped[..., 0]) ** 2 + (fwd[..., 1] + fb_warped[..., 1]) ** 2)
+    fb_u = np.ascontiguousarray(fb_warped[..., 0], dtype=np.float32)
+    fb_v = np.ascontiguousarray(fb_warped[..., 1], dtype=np.float32)
+    err = np.hypot(fwd_u + fb_u, fwd_v + fb_v)
     return err.astype(np.float32)
 
 
 def flow_quality_metrics(prev_gray, curr_gray, flow: np.ndarray) -> dict:
     """Return a dict of scalar quality metrics for a flow field."""
     fb_err = forward_backward_error(prev_gray, curr_gray, flow)
-    mag = np.sqrt(flow[..., 0] ** 2 + flow[..., 1] ** 2)
+    fu = np.ascontiguousarray(flow[..., 0], dtype=np.float32)
+    fv = np.ascontiguousarray(flow[..., 1], dtype=np.float32)
+    mag = np.hypot(fu, fv)
     return {
         "fb_mean": float(np.mean(fb_err)),
         "fb_median": float(np.median(fb_err)),
@@ -446,6 +477,20 @@ def _close_memmap(mm) -> None:
     gc.collect()
 
 
+def _is_mediandk_green_eof(frame: np.ndarray) -> bool:
+    """Detect Android MediaNDK's all-zero YUV EOF dummy frame (uniform green BGR=(0,135,0))."""
+    if frame is None or frame.ndim != 3 or frame.shape[2] < 3:
+        return False
+    b0, g0, r0 = int(frame[0, 0, 0]), int(frame[0, 0, 1]), int(frame[0, 0, 2])
+    if b0 != 0 or r0 != 0 or not (120 <= g0 <= 165):
+        return False
+    return (
+        int(frame[..., 0].max()) == 0
+        and int(frame[..., 2].max()) == 0
+        and int(frame[..., 1].min()) == int(frame[..., 1].max())
+    )
+
+
 def process_video(
     video_file: str,
     roi_box,
@@ -454,23 +499,43 @@ def process_video(
     mmap_paths: dict,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     preview_cb: Optional[Callable[[np.ndarray, int], None]] = None,
+    known_total: Optional[int] = None,
+    known_fps: Optional[float] = None,
 ) -> dict:
     """Run dense optical flow over a video ROI and stream results to memmaps.
 
     mmap_paths must contain 'u', 'v', 'frames' absolute .dat paths.
     Returns a metadata dict (also stored into mmap_paths by caller).
     """
+    is_android = os.environ.get("TR_ANDROID") == "1"
+    if is_android:
+        try:
+            cv2.setNumThreads(1)
+        except Exception:
+            pass
+        try:
+            cv2.ocl.setUseOpenCL(False)
+        except Exception:
+            pass
+
     xa, ya, xb, yb = (int(v) for v in roi_box)
     roi_w, roi_h = xb - xa, yb - ya
     if roi_w <= 0 or roi_h <= 0:
         raise ValueError(f"Invalid ROI {roi_box}: width={roi_w}, height={roi_h}")
+
+    # Probe BEFORE opening the streaming capture (or reuse known video_info)
+    # so Android MediaCodec never opens two hardware decoders simultaneously.
+    if known_total and known_total > 0 and known_fps and known_fps > 0:
+        total = int(known_total)
+        fps = float(known_fps)
+    else:
+        _vp = videoprobe.probe(video_file)
+        total = int(_vp["frame_count"])
+        fps = float(_vp["fps"])
+
     cap = cv2.VideoCapture(video_file)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video: {video_file}")
-    _vp = videoprobe.probe(video_file, cap)
-    total = int(_vp["frame_count"])
-    fps = float(_vp["fps"])
-    n_frames = max(total - 1, 1)
 
     ret, prev_full = cap.read()
     if not ret:
@@ -483,30 +548,65 @@ def process_video(
     yb = max(ya + 1, min(yb, fh))
     roi_w, roi_h = xb - xa, yb - ya
 
+    # On Android, cap working resolution and frame count so HD/4K phone videos
+    # stay within mobile RAM/disk budgets while preserving physical m/s units.
+    scale = 1.0
+    proc_w, proc_h = roi_w, roi_h
+    frame_stride = 1
+    if is_android:
+        max_side = int(os.environ.get("TR_ANDROID_MAX_SIDE", "480"))
+        if max(roi_w, roi_h) > max_side:
+            scale = max_side / float(max(roi_w, roi_h))
+            proc_w = max(16, int(round(roi_w * scale)))
+            proc_h = max(16, int(round(roi_h * scale)))
+        max_frames = int(os.environ.get("TR_ANDROID_MAX_FRAMES", "240"))
+        if total > max_frames:
+            frame_stride = max(1, int(math.ceil(total / float(max_frames))))
+
+    eff_mpp = float(meters_per_pixel) / scale
+    eff_fps = float(fps) / float(frame_stride)
+    n_frames = max((total - 1) // frame_stride, 1)
+
     # Remove stale memmap files.  On Windows these may still be locked by
     # a previous run whose memmap objects have not yet been GC'd; the
     # _close_memmap helper (called at the end of every run) handles that.
     for key in ("u", "v", "frames"):
         _safe_remove(mmap_paths[key])
 
-    u_mmap = np.memmap(mmap_paths["u"], dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
-    v_mmap = np.memmap(mmap_paths["v"], dtype=np.float32, mode="w+", shape=(n_frames, roi_h, roi_w))
+    u_mmap = np.memmap(mmap_paths["u"], dtype=np.float32, mode="w+", shape=(n_frames, proc_h, proc_w))
+    v_mmap = np.memmap(mmap_paths["v"], dtype=np.float32, mode="w+", shape=(n_frames, proc_h, proc_w))
     frame_mmap = np.memmap(
-        mmap_paths["frames"], dtype=np.uint8, mode="w+", shape=(n_frames, roi_h, roi_w)
+        mmap_paths["frames"], dtype=np.uint8, mode="w+", shape=(n_frames, proc_h, proc_w)
     )
-    prev_gray = _denoise(cv2.cvtColor(prev_full[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
+
+    def _prep_roi(full_frame: np.ndarray) -> np.ndarray:
+        crop = full_frame[ya:yb, xa:xb]
+        if proc_w != roi_w or proc_h != roi_h:
+            crop = cv2.resize(crop, (proc_w, proc_h), interpolation=cv2.INTER_AREA)
+        return _denoise(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cfg)
+
+    prev_gray = _prep_roi(prev_full)
 
     quality_log = []
     raw_stack = []  # only kept if temporal smoothing requested
     do_smooth = cfg.temporal_smoothing != "none"
     frames_written = 0  # actual count (may be < n_frames if video ends early)
 
+    if progress_cb:
+        progress_cb(0, n_frames, "optical flow")
+
     try:
         for i in range(n_frames):
-            ret, frame = cap.read()
-            if not ret:
+            frame = None
+            for _skip in range(frame_stride):
+                ret, f_cur = cap.read()
+                if not ret or f_cur is None or _is_mediandk_green_eof(f_cur):
+                    frame = None
+                    break
+                frame = f_cur
+            if frame is None:
                 break
-            curr_gray = _denoise(cv2.cvtColor(frame[ya:yb, xa:xb], cv2.COLOR_BGR2GRAY), cfg)
+            curr_gray = _prep_roi(frame)
             if cfg.multiscale:
                 flow = compute_pair_multiscale(
                     prev_gray, curr_gray, cfg.backend, cfg.backend_params, cfg.multiscale_levels
@@ -516,8 +616,10 @@ def process_video(
             if do_smooth:
                 raw_stack.append(flow.copy())
             else:
-                u_mmap[i] = flow[..., 0] * meters_per_pixel * fps
-                v_mmap[i] = flow[..., 1] * meters_per_pixel * fps
+                fu, fv = cv2.split(flow)
+                vel_scale = np.float32(eff_mpp * eff_fps)
+                u_mmap[i] = fu * vel_scale
+                v_mmap[i] = fv * vel_scale
             frame_mmap[i] = curr_gray
 
             # Quality metrics must use the *predecessor* frame, so compute
@@ -539,9 +641,11 @@ def process_video(
     if do_smooth and raw_stack:
         stack = np.stack(raw_stack, axis=0)
         sm = temporal_smooth(stack, cfg.temporal_smoothing, cfg.temporal_alpha, cfg.temporal_window)
+        vel_scale = np.float32(eff_mpp * eff_fps)
         for j in range(sm.shape[0]):
-            u_mmap[j] = sm[j, ..., 0] * meters_per_pixel * fps
-            v_mmap[j] = sm[j, ..., 1] * meters_per_pixel * fps
+            fu_j, fv_j = cv2.split(sm[j])
+            u_mmap[j] = fu_j * vel_scale
+            v_mmap[j] = fv_j * vel_scale
         frames_written = sm.shape[0]
 
     u_mmap.flush()
@@ -556,9 +660,12 @@ def process_video(
 
     return {
         "frames": frames_written,
-        "roi_h": roi_h,
-        "roi_w": roi_w,
-        "FPS": fps,
+        "roi_h": proc_h,
+        "roi_w": proc_w,
+        "FPS": eff_fps,
+        "meters_per_pixel": eff_mpp,
+        "scale": scale,
+        "frame_stride": frame_stride,
         "backend": cfg.backend,
         "multiscale": cfg.multiscale,
         "temporal_smoothing": cfg.temporal_smoothing,
@@ -569,7 +676,8 @@ def process_video(
 def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     """Compose an HSV + quiver preview frame (BGR) for live display."""
     rgb_disp = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-    mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
+    fu, fv = cv2.split(flow)
+    mag, ang = cv2.cartToPolar(fu, fv)
     hsv = np.zeros_like(rgb_disp)
     hsv[..., 1] = 255
     hsv[..., 0] = ang * 180 / np.pi / 2
@@ -579,10 +687,13 @@ def _make_preview(gray: np.ndarray, flow: np.ndarray) -> np.ndarray:
     h, w = gray.shape[:2]
     grid_step = max(h // 25, 2)
     ygrid, xgrid = np.mgrid[0:h:grid_step, 0:w:grid_step]
-    uf = flow[..., 0][ygrid, xgrid]
-    vf = flow[..., 1][ygrid, xgrid]
+    uf = fu[ygrid, xgrid]
+    vf = fv[ygrid, xgrid]
     arrow_bgr = (15, 72, 217)  # daylight accent orange (#D9480F in BGR)
     for x, y, du, dv in zip(xgrid.ravel(), ygrid.ravel(), uf.ravel(), vf.ravel()):
-        tip = (int(round(x + du * 2)), int(round(y + dv * 2)))
-        cv2.arrowedLine(preview, (int(x), int(y)), tip, arrow_bgr, 1, tipLength=0.28)
+        if not (np.isfinite(du) and np.isfinite(dv)):
+            continue
+        tx = int(round(max(-4096.0, min(4096.0, float(x) + float(du) * 2.0))))
+        ty = int(round(max(-4096.0, min(4096.0, float(y) + float(dv) * 2.0))))
+        cv2.arrowedLine(preview, (int(x), int(y)), (tx, ty), arrow_bgr, 1, tipLength=0.28)
     return preview

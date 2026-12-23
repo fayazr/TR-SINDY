@@ -131,6 +131,41 @@ ML_MODEL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "key": "pod_ridge",
+        "name": "POD-Ridge Surrogate",
+        "requires_torch": False,
+        "description": "Proper Orthogonal Decomposition (SVD) reduced-order model with Ridge regression forecasting the next velocity field in modal coordinates. Runs natively on CPU/Android with NumPy and scikit-learn.",
+        "params": {
+            "n_modes": 12,
+            "alpha": 0.1,
+            "lags": 2,
+        },
+    },
+    {
+        "key": "mlp_surrogate",
+        "name": "MLP Neural Surrogate",
+        "requires_torch": False,
+        "description": "Lightweight scikit-learn multi-layer perceptron trained on POD-compressed flow modes to forecast future velocity fields on-device without PyTorch.",
+        "params": {
+            "n_modes": 12,
+            "hidden": 64,
+            "max_iter": 200,
+            "alpha": 0.001,
+        },
+    },
+    {
+        "key": "rf_sensor",
+        "name": "RF Sensor Reconstructor",
+        "requires_torch": False,
+        "description": "Random Forest surrogate reconstructing the full 2D velocity field from sparse (u, v) lattice sensors on held-out frames using scikit-learn.",
+        "params": {
+            "n_sensors": 32,
+            "n_modes": 10,
+            "n_estimators": 40,
+            "max_depth": 12,
+        },
+    },
+    {
         "key": "ensemble",
         "name": "Ensemble Uncertainty",
         "requires_torch": False,
@@ -394,13 +429,14 @@ class SindySession:
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video: {path}")
         vp = videoprobe.probe(path, cap)
-        width, height = vp["width"], vp["height"]
         fps = float(vp["fps"])
         frame_count = int(vp["frame_count"])
         ret, frame = cap.read()
         cap.release()
         if not ret or frame is None:
             raise RuntimeError("Could not read first frame from video.")
+        # Use decoded frame dimensions (handles portrait rotation metadata on phone videos).
+        height, width = int(frame.shape[0]), int(frame.shape[1])
 
         png_path = self._next_png("video_first_frame")
         cv2.imwrite(png_path, frame)
@@ -555,6 +591,8 @@ class SindySession:
                 self.mmap_paths,
                 progress_cb=_prog,
                 preview_cb=_prev,
+                known_total=self.video_info.get("frame_count"),
+                known_fps=self.video_info.get("fps"),
             )
             self.of_result = res
             # Reset downstream
@@ -613,6 +651,9 @@ class SindySession:
         for k in list(self.sindy_cfg.keys()):
             if k in cfg_in:
                 self.sindy_cfg[k] = cfg_in[k]
+        batch_size = int(self.sindy_cfg.get("batch_size", 100000))
+        if os.environ.get("TR_ANDROID") == "1":
+            batch_size = min(batch_size, 25000)
         return sindy_core.SINDyConfig(
             method=str(self.sindy_cfg.get("method", "classical")),
             library=str(self.sindy_cfg.get("library", "polynomial")),
@@ -622,7 +663,7 @@ class SindySession:
             threshold=float(self.sindy_cfg.get("threshold", 0.07)),
             divergence_free=bool(self.sindy_cfg.get("divergence_free", False)),
             include_control=bool(self.sindy_cfg.get("include_control", False)),
-            batch_size=int(self.sindy_cfg.get("batch_size", 100000)),
+            batch_size=batch_size,
         )
 
     @staticmethod
@@ -703,7 +744,7 @@ class SindySession:
     ) -> tuple[np.ndarray, np.ndarray, list[str], float]:
         u, v, _ = self._open_mmaps()
         dt = 1.0 / float(self.of_result.get("FPS", 30.0))
-        dx = float(self.meters_per_pixel)
+        dx = float(self.of_result.get("meters_per_pixel", self.meters_per_pixel))
         names = ["u", "v", "u_x", "u_y", "v_x", "v_y", "u_xy", "v_xy"]
         if self.X_data is not None and self.Xdot_data is not None:
             return self.X_data, self.Xdot_data, self.feature_names or names, dt
@@ -1054,9 +1095,11 @@ class SindySession:
         def _work() -> dict[str, Any]:
             u, v, _ = self._open_mmaps()
             dt = 1.0 / float(self.of_result.get("FPS", 30.0))
-            dx = float(self.meters_per_pixel)
+            dx = float(self.of_result.get("meters_per_pixel", self.meters_per_pixel))
             n, h, w = u.shape
             batch_size = int(self.sindy_cfg.get("batch_size", 100000))
+            if os.environ.get("TR_ANDROID") == "1":
+                batch_size = min(batch_size, 25000)
             div_free = bool(self.sindy_cfg.get("divergence_free", False))
 
             # SINDy predicts time derivatives a = (du/dt, dv/dt) in m/s^2.
@@ -1129,7 +1172,7 @@ class SindySession:
                         progress_cb=_batch_prog,
                     )
                     diff_a = a_flat.astype(np.float64) - Xdf.astype(np.float64)
-                    deriv_sq_sum += float(np.sum(diff_a[:, 0] ** 2 + diff_a[:, 1] ** 2))
+                    deriv_sq_sum += float(np.sum(diff_a * diff_a))
                     deriv_count += int(diff_a.shape[0])
 
                     a_curr = a_flat.reshape(h, w, 2)
@@ -1171,7 +1214,7 @@ class SindySession:
                                 neginf=-clip_bound / max(dt, 1e-6),
                             )
                         diff_a = a_flat.astype(np.float64) - Xdf.astype(np.float64)
-                        deriv_sq_sum += float(np.sum(diff_a[:, 0] ** 2 + diff_a[:, 1] ** 2))
+                        deriv_sq_sum += float(np.sum(diff_a * diff_a))
                         deriv_count += int(diff_a.shape[0])
                         prev_a = a_flat.reshape(h, w, 2)
                     else:
@@ -1229,7 +1272,7 @@ class SindySession:
                                 neginf=-clip_bound / max(dt, 1e-6),
                             )
                         diff_a = a_next_flat.astype(np.float64) - Xdf.astype(np.float64)
-                        deriv_sq_sum += float(np.sum(diff_a[:, 0] ** 2 + diff_a[:, 1] ** 2))
+                        deriv_sq_sum += float(np.sum(diff_a * diff_a))
                         deriv_count += int(diff_a.shape[0])
                         prev_a = a_next_flat.reshape(h, w, 2)
 
@@ -1642,10 +1685,14 @@ class SindySession:
     #  ML Models
     # ------------------------------------------------------------------
     def rpc_get_ml_models(self, params: dict[str, Any]) -> dict[str, Any]:
+        has_torch = ml_models.torch_available()
+        specs = ML_MODEL_SPECS
+        if os.environ.get("TR_ANDROID") == "1" and not has_torch:
+            specs = [m for m in ML_MODEL_SPECS if not m.get("requires_torch", False)]
         return {
-            "torch_available": ml_models.torch_available(),
+            "torch_available": has_torch,
             "gpu_available": ml_models.gpu_available(),
-            "models": ML_MODEL_SPECS,
+            "models": specs,
         }
 
     def rpc_run_ml_model(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1685,6 +1732,179 @@ class SindySession:
 
             def _log(msg: str) -> None:
                 self._send_event({"event": "log", "job": "ml", "message": msg})
+
+            if model_key in ("pod_ridge", "mlp_surrogate", "rf_sensor"):
+                from sklearn.ensemble import RandomForestRegressor
+                from sklearn.linear_model import Ridge
+                from sklearn.neural_network import MLPRegressor
+                from sklearn.preprocessing import StandardScaler
+
+                u_g, v_g, _f_idx = _working_grid(u_mm, v_mm, max_side=48, max_frames=64)
+                ng, hg, wg = u_g.shape
+                if ng < 5:
+                    raise RuntimeError(f"{model_key} requires at least 5 optical-flow frames.")
+                snaps = np.concatenate(
+                    [u_g.reshape(ng, -1), v_g.reshape(ng, -1)], axis=1
+                ).astype(np.float64)
+                mean_snap = snaps.mean(axis=0, keepdims=True)
+                centered = snaps - mean_snap
+
+                n_train = max(3, int(round(0.75 * ng)))
+                if n_train >= ng:
+                    n_train = ng - 1
+                eval_idx = ng - 1
+
+                # Fit POD basis strictly on training frames (no data leakage into held-out test frame)
+                u_svd, s_svd, vt_svd = np.linalg.svd(centered[:n_train], full_matrices=False)
+                req_modes = max(1, int(mparams.get("n_modes", 12)))
+                n_modes = min(req_modes, vt_svd.shape[0], n_train - 1)
+                n_modes = max(1, n_modes)
+                basis = vt_svd[:n_modes]  # (n_modes, 2*hg*wg)
+                coeffs = centered @ basis.T  # (ng, n_modes)
+                energy = float(np.sum(s_svd[:n_modes] ** 2) / max(np.sum(s_svd ** 2), 1e-12))
+
+                losses: list[float] = []
+                extra_metrics: dict[str, Any] = {"pod_energy_pct": round(energy * 100.0, 2)}
+
+                if model_key == "pod_ridge":
+                    alpha = max(1e-8, float(mparams.get("alpha", 0.1)))
+                    lags = max(1, min(int(mparams.get("lags", 2)), max(1, n_train - 2)))
+                    X_tr = np.array(
+                        [coeffs[t - lags : t].ravel() for t in range(lags, n_train)],
+                        dtype=np.float64,
+                    )
+                    Y_tr = coeffs[lags:n_train]
+                    scaler = StandardScaler()
+                    X_tr_s = scaler.fit_transform(X_tr)
+                    reg = Ridge(alpha=alpha)
+                    reg.fit(X_tr_s, Y_tr)
+
+                    # Evaluate free autoregressive rollout across held-out frames
+                    hist = list(coeffs[n_train - lags : n_train])
+                    pred_coeffs = []
+                    for t in range(n_train, ng):
+                        if self._cancel_event.is_set():
+                            raise RuntimeError("ML job cancelled.")
+                        x_in = np.concatenate(hist[-lags:], axis=0)[None, :]
+                        c_next = reg.predict(scaler.transform(x_in))[0]
+                        pred_coeffs.append(c_next)
+                        hist.append(c_next)
+                        rec_t = (c_next @ basis + mean_snap[0]).reshape(2, hg, wg)
+                        act_t = np.hypot(u_g[t], v_g[t])
+                        prd_t = np.hypot(rec_t[0], rec_t[1])
+                        losses.append(float(np.sqrt(np.mean((act_t - prd_t) ** 2))))
+                        self._send_event(
+                            {
+                                "event": "progress",
+                                "job": "ml",
+                                "current": t - n_train + 1,
+                                "total": max(1, ng - n_train),
+                                "fraction": (t - n_train + 1) / max(1, ng - n_train),
+                                "stage": "POD-Ridge rollout",
+                            }
+                        )
+                    rec_eval = (pred_coeffs[-1] @ basis + mean_snap[0]).reshape(2, hg, wg)
+                    pred_u, pred_v = rec_eval[0], rec_eval[1]
+                    title = "POD-Ridge"
+                    note = f" (free rollout over {ng - n_train} held-out frames, {n_modes} POD modes)"
+
+                elif model_key == "mlp_surrogate":
+                    hidden = max(8, min(256, int(mparams.get("hidden", 64))))
+                    max_iter = max(20, min(1000, int(mparams.get("max_iter", 200))))
+                    alpha = max(1e-7, float(mparams.get("alpha", 0.001)))
+                    X_tr = coeffs[: n_train - 1]
+                    Y_tr = coeffs[1:n_train]
+                    x_scaler = StandardScaler()
+                    y_scaler = StandardScaler()
+                    X_tr_s = x_scaler.fit_transform(X_tr)
+                    Y_tr_s = y_scaler.fit_transform(Y_tr)
+                    mlp = MLPRegressor(
+                        hidden_layer_sizes=(hidden, hidden),
+                        activation="tanh",
+                        alpha=alpha,
+                        max_iter=max_iter,
+                        random_state=42,
+                        early_stopping=False,
+                    )
+                    self._send_event(
+                        {
+                            "event": "progress",
+                            "job": "ml",
+                            "current": 1,
+                            "total": 2,
+                            "fraction": 0.4,
+                            "stage": "Training MLP surrogate",
+                        }
+                    )
+                    mlp.fit(X_tr_s, Y_tr_s)
+                    losses = [float(x) for x in getattr(mlp, "loss_curve_", [])]
+                    c_pred_s = mlp.predict(x_scaler.transform(coeffs[eval_idx - 1 : eval_idx]))[0]
+                    c_pred = y_scaler.inverse_transform(c_pred_s[None, :])[0]
+                    rec_eval = (c_pred @ basis + mean_snap[0]).reshape(2, hg, wg)
+                    pred_u, pred_v = rec_eval[0], rec_eval[1]
+                    title = "MLP Surrogate"
+                    note = f" (held-out frame {eval_idx + 1}/{ng}, {n_modes} POD modes, {len(losses)} epochs)"
+
+                else:  # rf_sensor
+                    n_sensors = max(4, min(hg * wg, int(mparams.get("n_sensors", 32))))
+                    n_est = max(5, min(200, int(mparams.get("n_estimators", 40))))
+                    max_depth = max(2, min(30, int(mparams.get("max_depth", 12))))
+                    s_idx = _deeponet_sensor_idx(hg, wg, n_sensors)
+                    X_sens = np.concatenate(
+                        [u_g.reshape(ng, -1)[:, s_idx], v_g.reshape(ng, -1)[:, s_idx]],
+                        axis=1,
+                    ).astype(np.float64)
+                    self._send_event(
+                        {
+                            "event": "progress",
+                            "job": "ml",
+                            "current": 1,
+                            "total": 2,
+                            "fraction": 0.4,
+                            "stage": "Fitting Random Forest",
+                        }
+                    )
+                    rf = RandomForestRegressor(
+                        n_estimators=n_est,
+                        max_depth=max_depth,
+                        random_state=42,
+                        n_jobs=1,
+                    )
+                    rf.fit(X_sens[:n_train], coeffs[:n_train])
+                    # Track held-out reconstruction RMSE across held-out frames
+                    for t in range(n_train, ng):
+                        c_t = rf.predict(X_sens[t : t + 1])[0]
+                        rec_t = (c_t @ basis + mean_snap[0]).reshape(2, hg, wg)
+                        act_t = np.hypot(u_g[t], v_g[t])
+                        prd_t = np.hypot(rec_t[0], rec_t[1])
+                        losses.append(float(np.sqrt(np.mean((act_t - prd_t) ** 2))))
+                    c_eval = rf.predict(X_sens[eval_idx : eval_idx + 1])[0]
+                    rec_eval = (c_eval @ basis + mean_snap[0]).reshape(2, hg, wg)
+                    pred_u, pred_v = rec_eval[0], rec_eval[1]
+                    title = "RF Sensor Reconstructor"
+                    note = f" (held-out frame, {len(s_idx)} sensors, {n_est} trees)"
+
+                actual_mag = np.hypot(u_g[eval_idx], v_g[eval_idx])
+                pred_mag = np.hypot(pred_u, pred_v)
+                out_png = self._next_png(f"ml_{model_key}")
+                plots.render_ml_comparison(out_png, actual_mag, pred_mag, title)
+                rmse = float(np.sqrt(np.mean((actual_mag - pred_mag) ** 2)))
+                mean_mag = np.mean(np.hypot(u_g, v_g), axis=0)
+                base_rmse = float(np.sqrt(np.mean((actual_mag - mean_mag) ** 2)))
+                self.last_ml_key = model_key
+                self.last_ml_model = None
+                _log(f"{title} complete · RMSE={rmse:.4g} m/s · baseline={base_rmse:.4g} m/s")
+                return {
+                    "model_key": model_key,
+                    "metrics": {
+                        "rmse": rmse,
+                        "mean_field_rmse": base_rmse,
+                        **extra_metrics,
+                    },
+                    "loss_history": losses,
+                    "plot_png": out_png,
+                    "summary": f"{title} complete ({wg}×{hg} grid){note} · RMSE={rmse:.4g} m/s · mean-field baseline {base_rmse:.4g} m/s",
+                }
 
             if model_key == "causal":
                 if n < 4:
@@ -1824,7 +2044,10 @@ class SindySession:
                 err = analysis.error_metrics(
                     u_eval_f, v_eval_f, mean_pred[..., 0], mean_pred[..., 1]
                 )
-                sig_mag = np.sqrt(std_pred[..., 0] ** 2 + std_pred[..., 1] ** 2)
+                sig_mag = np.hypot(
+                    np.ascontiguousarray(std_pred[..., 0]),
+                    np.ascontiguousarray(std_pred[..., 1]),
+                )
                 err_mag = np.hypot(u_eval_f - mean_pred[..., 0], v_eval_f - mean_pred[..., 1])
                 coverage = float(np.mean(err_mag <= 2.0 * sig_mag))
                 self.last_ml_key = "ensemble"

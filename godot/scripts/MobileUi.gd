@@ -392,6 +392,7 @@ static func phone_flow(page: Control, layout: Control, on: bool) -> void:
 			outer = ScrollContainer.new()
 			outer.name = "PhoneScroll"
 			outer.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			outer.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 			outer.set_anchors_preset(Control.PRESET_FULL_RECT)
 			page.add_child(outer)
 		if layout.get_parent() != outer:
@@ -400,7 +401,13 @@ static func phone_flow(page: Control, layout: Control, on: bool) -> void:
 			layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			layout.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		for sc in layout.find_children("*", "ScrollContainer", true, false):
-			(sc as ScrollContainer).vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			var s := sc as ScrollContainer
+			s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			s.mouse_filter = Control.MOUSE_FILTER_PASS
+		for pc in layout.find_children("*", "PanelContainer", true, false):
+			var p := pc as PanelContainer
+			if p.mouse_filter == Control.MOUSE_FILTER_STOP:
+				p.mouse_filter = Control.MOUSE_FILTER_PASS
 	else:
 		if outer != null and layout.get_parent() == outer:
 			layout.reparent(page, false)
@@ -415,20 +422,234 @@ static func phone_flow(page: Control, layout: Control, on: bool) -> void:
 			(sc as ScrollContainer).vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 
 
-## Shows a dialog sized for the phone: full width less a margin, centred between the bars.
+## Installs a touch-drag & momentum scroll handler on the phone shell root.
+## Godot 4's ScrollContainer does not receive touch drags when the finger starts on a
+## PanelContainer, Button, CheckBox, or OptionButton; this handler intercepts vertical
+## swipes over any scrollable ScrollContainer while leaving sliders, scrollbars, and
+## interactive canvases (VideoCanvas / ROI drawing) untouched.
+static func install_touch_scroll(root: Node) -> void:
+	if root.get_node_or_null("MobileTouchScroller") != null:
+		return
+	var scroller := TouchScroller.new()
+	scroller.name = "MobileTouchScroller"
+	root.add_child(scroller)
+
+
+class TouchScroller extends Node:
+	const DRAG_SLOP := 10.0
+	var _active_finger := -1
+	var _target: ScrollContainer = null
+	var _inertia_target: ScrollContainer = null
+	var _start_pos := Vector2.ZERO
+	var _last_pos := Vector2.ZERO
+	var _dragging := false
+	var _vel_y := 0.0
+	var _pressed_btn: BaseButton = null
+
+	func _process(delta: float) -> void:
+		if _dragging or _inertia_target == null:
+			return
+		if not is_instance_valid(_inertia_target) or not _inertia_target.is_visible_in_tree():
+			_inertia_target = null
+			_vel_y = 0.0
+			return
+		if absf(_vel_y) < 18.0:
+			_inertia_target = null
+			_vel_y = 0.0
+			return
+		var sb := _inertia_target.get_v_scroll_bar()
+		var max_v := maxi(0, int(sb.max_value - sb.page)) if sb != null else 0
+		var next_v := clampi(_inertia_target.scroll_vertical + int(round(_vel_y * delta)), 0, max_v)
+		if next_v == _inertia_target.scroll_vertical and (next_v == 0 or next_v == max_v):
+			_vel_y = 0.0
+			_inertia_target = null
+			return
+		_inertia_target.scroll_vertical = next_v
+		_vel_y *= exp(-delta * 6.5)
+
+	func _input(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch:
+			var st := ev as InputEventScreenTouch
+			if st.pressed:
+				if _active_finger == -1:
+					_on_press(st.index, st.position)
+			elif st.index == _active_finger:
+				_on_release()
+		elif ev is InputEventScreenDrag:
+			var sd := ev as InputEventScreenDrag
+			if sd.index == _active_finger:
+				_on_drag(sd.position, sd.velocity.y)
+
+	func _on_press(finger: int, pos: Vector2) -> void:
+		_inertia_target = null
+		_vel_y = 0.0
+		_dragging = false
+		_pressed_btn = null
+		if _is_excluded_control_at(pos):
+			_target = null
+			return
+		var sc := _find_scroll_container_at(get_parent(), pos)
+		if sc == null:
+			_target = null
+			return
+		_active_finger = finger
+		_target = sc
+		_start_pos = pos
+		_last_pos = pos
+		var hovered := get_viewport().gui_get_hovered_control()
+		if hovered is BaseButton:
+			_pressed_btn = hovered as BaseButton
+
+	func _on_drag(pos: Vector2, vel_y: float) -> void:
+		if _target == null or not is_instance_valid(_target) or not _target.is_visible_in_tree():
+			return
+		if not _dragging:
+			var delta_total := pos - _start_pos
+			if absf(delta_total.y) < DRAG_SLOP:
+				return
+			if absf(delta_total.x) > absf(delta_total.y) * 1.2:
+				_target = null
+				_active_finger = -1
+				return
+			_dragging = true
+			if _pressed_btn != null and is_instance_valid(_pressed_btn):
+				_pressed_btn.release_focus()
+			var cancel_ev := InputEventMouseButton.new()
+			cancel_ev.button_index = MOUSE_BUTTON_LEFT
+			cancel_ev.pressed = false
+			cancel_ev.position = Vector2(-10000, -10000)
+			get_viewport().push_input(cancel_ev)
+		var dy := pos.y - _last_pos.y
+		_last_pos = pos
+		var sb := _target.get_v_scroll_bar()
+		var max_v := maxi(0, int(sb.max_value - sb.page)) if sb != null else 0
+		_target.scroll_vertical = clampi(_target.scroll_vertical - int(round(dy)), 0, max_v)
+		if absf(vel_y) > 1.0:
+			_vel_y = clampf(-vel_y, -3200.0, 3200.0)
+		else:
+			_vel_y = clampf(-dy * 45.0, -3200.0, 3200.0)
+		get_viewport().set_input_as_handled()
+
+	func _on_release() -> void:
+		if _dragging and _target != null and is_instance_valid(_target):
+			_inertia_target = _target
+			get_viewport().set_input_as_handled()
+		_active_finger = -1
+		_target = null
+		_dragging = false
+		_pressed_btn = null
+
+	func _is_excluded_control_at(pos: Vector2) -> bool:
+		var root := get_parent()
+		if root == null:
+			return true
+		# When attached to the main shell, skip if a modal dialog Window or popup sheet is visible
+		# (each dialog Window has its own TouchScroller for its own Viewport).
+		if not (root is Window):
+			for c in root.get_children():
+				if c is Window and (c as Window).visible:
+					return true
+				if c is MobileUi.Sheet and (c as Control).visible:
+					return true
+		var hit := _hit_test_excluded(root, pos)
+		return hit
+
+	func _hit_test_excluded(node: Node, pos: Vector2) -> bool:
+		if node is Control:
+			var ctrl := node as Control
+			if not ctrl.visible:
+				return false
+			if ctrl.get_global_rect().has_point(pos):
+				if ctrl is HSlider or ctrl is VSlider or ctrl is VScrollBar or ctrl is HScrollBar:
+					return true
+				if ctrl.name == "RoiOverlay":
+					return true
+				if ctrl.get_script() != null:
+					var sp := str((ctrl.get_script() as Resource).resource_path)
+					if sp.ends_with("VideoCanvas.gd"):
+						return true
+		for i in range(node.get_child_count() - 1, -1, -1):
+			if _hit_test_excluded(node.get_child(i), pos):
+				return true
+		return false
+
+	func _find_scroll_container_at(node: Node, pos: Vector2) -> ScrollContainer:
+		if node == null:
+			return null
+		if node is Control and not (node as Control).visible:
+			return null
+		for i in range(node.get_child_count() - 1, -1, -1):
+			var deeper := _find_scroll_container_at(node.get_child(i), pos)
+			if deeper != null:
+				return deeper
+		if node is ScrollContainer:
+			var sc := node as ScrollContainer
+			if sc.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and sc.get_global_rect().has_point(pos):
+				var sb := sc.get_v_scroll_bar()
+				if sb != null and sb.max_value > sb.page + 1.0:
+					return sc
+		return null
+
+
+## Wraps an AcceptDialog's user content child in a ScrollContainer once so every
+## phone dialog scrolls cleanly when its content exceeds the screen height.
+static func _ensure_dialog_scroll(win: Window) -> void:
+	if not (win is AcceptDialog):
+		return
+	if win.get_node_or_null("DialogScroll") != null:
+		return
+	var content: Control = null
+	for c in win.get_children():
+		if c is Control:
+			content = c as Control
+			break
+	if content == null:
+		return
+	var sc := ScrollContainer.new()
+	sc.name = "DialogScroll"
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	win.add_child(sc)
+	content.reparent(sc, false)
+	content.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	for pc in content.find_children("*", "PanelContainer", true, false):
+		var p := pc as PanelContainer
+		if p.mouse_filter == Control.MOUSE_FILTER_STOP:
+			p.mouse_filter = Control.MOUSE_FILTER_PASS
+
+
+## Shows a dialog sized for the phone: full width less a margin, centred between the bars,
+## with vertical scrolling and touch-drag scrolling enabled for every dialog window.
 static func popup_fit(win: Window) -> void:
 	if not is_phone() or win.get_parent() == null:
 		win.popup_centered()
 		return
+	_ensure_dialog_scroll(win)
+	install_touch_scroll(win)
 	var vp := win.get_parent().get_viewport().get_visible_rect().size
-	var w := int(vp.x - 44.0)   # embedded border adds 14 dp each side
-	win.min_size = Vector2i(mini(win.min_size.x, w), win.min_size.y)
-	win.popup_centered(Vector2i(w, 0))
 	var ins := insets(win.get_tree().root)
 	var top := int(ins["top"] + 52.0)
 	var bottom := int(vp.y - ins["bottom"] - 22.0)
-	if win.size.y > bottom - top:
-		win.size.y = bottom - top
+	var max_h := maxi(240, bottom - top)
+	var w := int(vp.x - 44.0)   # embedded border adds 14 dp each side
+	win.min_size = Vector2i(mini(win.min_size.x, w), mini(win.min_size.y, max_h))
+	var sc := win.get_node_or_null("DialogScroll") as ScrollContainer
+	if sc != null:
+		sc.scroll_vertical = 0
+		var content_h := 0
+		if sc.get_child_count() > 0 and sc.get_child(0) is Control:
+			content_h = int((sc.get_child(0) as Control).get_combined_minimum_size().y)
+		# Reserve space for AcceptDialog's OK/Cancel button bar & padding (~92 dp)
+		var want_h := clampi(content_h + 96, mini(win.min_size.y, max_h), max_h)
+		win.popup_centered(Vector2i(w, want_h))
+	else:
+		win.popup_centered(Vector2i(w, 0))
+		if win.size.y > max_h:
+			win.size.y = max_h
 	win.position.y = clampi(win.position.y, top, maxi(top, bottom - win.size.y))
 
 
@@ -477,4 +698,5 @@ static func popup_file(fd: FileDialog, native_open: bool) -> void:
 	var top: float = ins["top"] + 52.0
 	var bottom: float = vp.y - ins["bottom"] - 22.0
 	fd.min_size = Vector2i(0, 0)
+	install_touch_scroll(fd)
 	fd.popup(Rect2i(Vector2i(22, int(top)), Vector2i(int(vp.x - 44.0), int(bottom - top))))

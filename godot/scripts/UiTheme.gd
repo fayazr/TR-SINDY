@@ -413,11 +413,23 @@ static func build(scale: float = 1.0, touch: bool = false) -> Theme:
 			t.set_icon("down" + st, "SpinBox", step_icon(int(18 * scale), false, st == "_disabled"))
 		t.set_constant("v_separation", "PopupMenu", int(14 * scale))
 		t.set_font_size("font_size", "PopupMenu", int(16 * scale))
-		# Thin scrollbars would be hidden under a thumb; touch scrolls by drag anyway.
-		var vsb := box(Color(0, 0, 0, 0), 3, Color(0, 0, 0, 0), 0, 0)
-		vsb.content_margin_left = 2
-		vsb.content_margin_right = 2
+		# Clear, draggable vertical scrollbar on touch screens alongside touch-drag scrolling.
+		var vsb := box(Color(0.06, 0.09, 0.14, 0.06), 5, Color(0, 0, 0, 0), 0, 0)
+		vsb.content_margin_left = 4
+		vsb.content_margin_right = 4
 		t.set_stylebox("scroll", "VScrollBar", vsb)
+		var vgrab := box(Color("#8A94A0"), 5, Color(0, 0, 0, 0), 0, 0)
+		vgrab.content_margin_left = 4
+		vgrab.content_margin_right = 4
+		t.set_stylebox("grabber", "VScrollBar", vgrab)
+		var vgrab_hi := box(Color("#4B5562"), 5, Color(0, 0, 0, 0), 0, 0)
+		vgrab_hi.content_margin_left = 4
+		vgrab_hi.content_margin_right = 4
+		t.set_stylebox("grabber_highlight", "VScrollBar", vgrab_hi)
+		var vgrab_pr := box(ACCENT, 5, Color(0, 0, 0, 0), 0, 0)
+		vgrab_pr.content_margin_left = 4
+		vgrab_pr.content_margin_right = 4
+		t.set_stylebox("grabber_pressed", "VScrollBar", vgrab_pr)
 
 	# Tooltips: the ink value pill from the charts.
 	t.set_stylebox("panel", "TooltipPanel", box(ACCENT, 10, none, 0, 10))

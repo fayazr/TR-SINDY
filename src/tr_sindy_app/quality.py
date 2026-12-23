@@ -159,6 +159,9 @@ def flow_quality_mask(
     magnitude floor)."""
     valid = np.isfinite(flow).all(axis=-1) & (fb_error < fb_thresh)
     if mag_thresh is not None:
-        mag = np.sqrt(flow[..., 0] ** 2 + flow[..., 1] ** 2)
+        mag = np.hypot(
+            np.ascontiguousarray(flow[..., 0], dtype=np.float32),
+            np.ascontiguousarray(flow[..., 1], dtype=np.float32),
+        )
         valid &= mag > mag_thresh
     return valid
