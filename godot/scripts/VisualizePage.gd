@@ -29,6 +29,8 @@ const PROBE_MODES := ["View", "Point Probe", "Line Probe"]
 
 var _layout: BoxContainer
 var _left_card: PanelContainer
+var _main_card: PanelContainer
+var _plot_wrap: Control
 var _kind_opt: OptionButton
 var _frame_sl: Dictionary
 var _scale_sl: Dictionary
@@ -187,6 +189,7 @@ func _build_ui() -> void:
 	var main_card := UiKit.make_card(18, 14)
 	main_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_card.custom_minimum_size = Vector2(0, 620)
+	_main_card = main_card
 	rv.add_child(main_card)
 
 	_right_tabs = TabContainer.new()
@@ -200,8 +203,8 @@ func _build_ui() -> void:
 	field_tab.add_theme_constant_override("separation", 8)
 	_right_tabs.add_child(field_tab)
 
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 10)
+	var mode_row: BoxContainer = VBoxContainer.new() if MobileUi.is_phone() else HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 6 if MobileUi.is_phone() else 10)
 	field_tab.add_child(mode_row)
 
 	var mode_track := PanelContainer.new()
@@ -222,13 +225,17 @@ func _build_ui() -> void:
 
 	_probe_hint_lbl = UiKit.caption_label("View mode · switch to Point or Line Probe to sample the flow field.")
 	_probe_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_probe_hint_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if MobileUi.is_phone():
+		_probe_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	else:
+		_probe_hint_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	mode_row.add_child(_probe_hint_lbl)
 
 	var plot_wrap := UiKit.make_inset(14, 6)
 	plot_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	plot_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	plot_wrap.custom_minimum_size = Vector2(0, 470)
+	_plot_wrap = plot_wrap
 	field_tab.add_child(plot_wrap)
 
 	_plot_img = TextureRect.new()
@@ -320,6 +327,13 @@ func set_mobile(is_mobile: bool) -> void:
 	_layout.vertical = is_mobile
 	_left_card.custom_minimum_size = Vector2(0, 0) if is_mobile else Vector2(320, 0)
 	_kpi_grid.columns = 2 if is_mobile else 4
+	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
+	# Phone portrait: a landscape plot fills the width without a tall letterbox.
+	var phone := is_mobile and MobileUi.is_phone()
+	_main_card.custom_minimum_size = Vector2(0, 0) if phone else Vector2(0, 620)
+	_plot_wrap.custom_minimum_size = Vector2(0, 300) if phone else Vector2(0, 470)
+	# Phone: results lead, the controls follow underneath.
+	_layout.move_child(_left_card, -1 if (is_mobile and MobileUi.is_phone()) else 0)
 
 
 func set_flow_available(n_frames: int) -> void:

@@ -18,6 +18,16 @@ var _backend: Backend
 var _splash: Splash
 var _is_mobile := false
 
+# Phone shell (Android, or TR_MOBILE=1): dp scaling, glass, bottom navigation
+const PHONE_TABS := [["run", "Setup"], ["results", "Results"], ["check", "Reliability"], ["ml", "ML"], ["more", "More"]]
+const PAGE_TO_TAB := [0, 1, 2, 3, 4, 4]
+var _phone := false
+var _phone_land := false
+var _phone_nav: PanelContainer
+var _phone_box: BoxContainer
+var _phone_sheet: MobileUi.Sheet
+var _phone_step_row: HBoxContainer
+
 # Shell layout
 var _outer_margin: MarginContainer
 var _root_vb: VBoxContainer
@@ -86,11 +96,20 @@ func _ready() -> void:
 		_shot_frames_left = 12
 	_demo_video = OS.get_environment("TR_DEMO").strip_edges()
 	_tour_mode = OS.get_environment("TR_TOUR") == "1"
-	_is_mobile = OS.has_feature("android") or OS.get_environment("TR_MOBILE") == "1" or get_viewport_rect().size.x < 860.0
+	_phone = MobileUi.is_phone()
+	if _phone:
+		MobileUi.apply_density(get_window())
+		UiTheme.set_glass(true)
+		get_tree().set_quit_on_go_back(false)
+	_is_mobile = _phone or get_viewport_rect().size.x < 860.0
 
 	theme = UiTheme.build(1.0, _is_mobile)
-	_build_shell()
+	if _phone:
+		_build_phone_shell()
+	else:
+		_build_shell()
 	_build_dialogs()
+	_select_page(0)
 
 	# Splash screen (skip delay when taking automated screenshots or tour recording)
 	if _shot_path == "" and not _tour_mode:
@@ -126,6 +145,8 @@ func _ready() -> void:
 
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_apply_responsive()
+	if _phone and OS.get_environment("TR_SHEET") == "more":
+		_on_phone_tab(4)
 
 
 func _build_shell() -> void:
@@ -253,11 +274,178 @@ func _build_shell() -> void:
 	_top_row2.visible = false
 	top_vb.add_child(_top_row2)
 
-	# --- Page stack ---
+	_build_pages(_root_vb)
+
+	# --- Bottom status strip ---
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 10)
+	_root_vb.add_child(foot)
+	_build_status_widgets()
+	foot.add_child(_status_dot)
+	foot.add_child(_status_lbl)
+	foot.add_child(_progress_bar)
+	foot.add_child(_cancel_btn)
+	foot.add_child(_backend_lbl)
+
+
+## Phone shell: glass top bar (brand, Open, Run, pipeline steps, status), one page,
+## and a bottom navigation bar that becomes a rail in landscape.
+func _build_phone_shell() -> void:
+	add_child(MobileUi.Backdrop.new())
+
+	_outer_margin = MarginContainer.new()
+	_outer_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_outer_margin)
+
+	_phone_box = BoxContainer.new()
+	_phone_box.vertical = true
+	_phone_box.add_theme_constant_override("separation", 10)
+	_outer_margin.add_child(_phone_box)
+
+	_root_vb = VBoxContainer.new()
+	_root_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_root_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vb.add_theme_constant_override("separation", 10)
+	_phone_box.add_child(_root_vb)
+
+	_top_card = UiKit.make_card(20, 12)
+	_root_vb.add_child(_top_card)
+	var top_vb := VBoxContainer.new()
+	top_vb.add_theme_constant_override("separation", 10)
+	_top_card.add_child(top_vb)
+
+	_top_row1 = HBoxContainer.new()
+	_top_row1.add_theme_constant_override("separation", 8)
+	top_vb.add_child(_top_row1)
+	var mark := TextureRect.new()
+	if ResourceLoader.exists("res://icon.png"):
+		mark.texture = load("res://icon.png")
+	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.custom_minimum_size = Vector2(30, 30)
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_row1.add_child(mark)
+	_brand_title = Label.new()
+	_brand_title.text = "Drishti"
+	_brand_title.theme_type_variation = "Heading"
+	_brand_title.add_theme_font_size_override("font_size", 20)
+	_brand_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_brand_title.clip_text = true
+	_top_row1.add_child(_brand_title)
+	var open_btn := Button.new()
+	open_btn.text = "Open"
+	open_btn.tooltip_text = "Open a flow video"
+	open_btn.pressed.connect(_pick_video)
+	_top_row1.add_child(open_btn)
+	_run_all_btn = Button.new()
+	_run_all_btn.text = "Run"
+	_run_all_btn.tooltip_text = "Run optical flow, SINDy and prediction"
+	_run_all_btn.theme_type_variation = "PrimaryButton"
+	_run_all_btn.custom_minimum_size = Vector2(88, 0)
+	_run_all_btn.disabled = true
+	_run_all_btn.pressed.connect(_run_full_pipeline)
+	_top_row1.add_child(_run_all_btn)
+
+	# Pipeline steps: tap to jump to the stage
+	_phone_step_row = HBoxContainer.new()
+	_phone_step_row.add_theme_constant_override("separation", 6)
+	top_vb.add_child(_phone_step_row)
+	_step_flow = UiKit.make_pill_badge("① Flow", "idle")
+	_step_sindy = UiKit.make_pill_badge("② SINDy", "idle")
+	_step_pred = UiKit.make_pill_badge("③ Predict", "idle")
+	_make_stepper_clickable(_step_flow, "Optical flow settings", func() -> void:
+		_select_page(0)
+		_setup_page.focus_section("flow")
+	)
+	_make_stepper_clickable(_step_sindy, "SINDy discovery and equations", func() -> void:
+		_select_page(0)
+		_setup_page.focus_section("sindy")
+	)
+	_make_stepper_clickable(_step_pred, "Predictions and field plots", func() -> void:
+		_select_page(1 if _n_frames > 0 else 0)
+	)
+	for b in [_step_flow, _step_sindy, _step_pred]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 36)
+		_phone_step_row.add_child(b)
+
+	_build_status_widgets()
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 8)
+	top_vb.add_child(status_row)
+	_status_dot.custom_minimum_size = Vector2(8, 8)
+	status_row.add_child(_status_dot)
+	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status_lbl.clip_text = true
+	status_row.add_child(_status_lbl)
+	_cancel_btn.custom_minimum_size = Vector2(0, 40)
+	status_row.add_child(_cancel_btn)
+	_progress_bar.custom_minimum_size = Vector2(0, 6)
+	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_vb.add_child(_progress_bar)
+	_backend_lbl.visible = false   # engine details live in About on the phone
+	status_row.add_child(_backend_lbl)
+
+	_build_pages(_root_vb)
+
+	_phone_nav = MobileUi.nav_bar(PHONE_TABS, _on_phone_tab)
+	_phone_box.add_child(_phone_nav)
+
+	_phone_sheet = MobileUi.Sheet.new("More")
+	_phone_sheet.add_row("Inference", "Run a trained model on new frames", func() -> void: _select_page(4))
+	_phone_sheet.add_row("Export", "Data, figures and project files", func() -> void: _select_page(5))
+	_phone_sheet.add_row("Settings", "Storage, default backend, auto-save", _open_settings)
+	_phone_sheet.add_row("About Drishti Vision", "Version, downloads, disclaimer", func() -> void: MobileUi.popup_fit(_help_dialog))
+	_phone_sheet.closed.connect(func() -> void: MobileUi.nav_select(_phone_nav, PAGE_TO_TAB[_current_page]))
+	add_child(_phone_sheet)
+
+
+func _on_phone_tab(tab: int) -> void:
+	if tab == 4:
+		MobileUi.nav_select(_phone_nav, 4)
+		_phone_sheet.open()
+		return
+	_select_page(tab)
+
+
+## Phone geometry: insets, portrait bar vs landscape rail, page flow.
+func _layout_phone() -> void:
+	var win := get_window()
+	MobileUi.apply_density(win)
+	var vs := get_viewport_rect().size
+	_phone_land = vs.x > vs.y
+	var ins := MobileUi.insets(win)
+	_outer_margin.add_theme_constant_override("margin_top", int(ins["top"] + 8.0))
+	_outer_margin.add_theme_constant_override("margin_bottom", int(ins["bottom"] + 8.0))
+	_outer_margin.add_theme_constant_override("margin_left", int(ins["left"] + 10.0))
+	_outer_margin.add_theme_constant_override("margin_right", int(ins["right"] + 10.0))
+	_phone_sheet.bottom_inset = ins["bottom"]
+	_phone_box.vertical = not _phone_land
+	MobileUi.nav_set_rail(_phone_nav, _phone_land)
+	_phone_box.move_child(_phone_nav, 0 if _phone_land else -1)
+	_phone_step_row.visible = not _phone_land
+	_brand_title.text = "Drishti" if vs.x < 380.0 else "Drishti Vision"
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and _phone:
+		if _phone_sheet != null and _phone_sheet.visible:
+			_phone_sheet.close()
+		elif MobileUi.close_top_dialog(self):
+			pass
+		elif _current_page != 0:
+			_select_page(0)
+		else:
+			if _backend != null:
+				_backend.shutdown()
+			get_tree().quit()
+
+
+func _build_pages(parent: Control) -> void:
 	_page_host = Control.new()
 	_page_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_page_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_root_vb.add_child(_page_host)
+	parent.add_child(_page_host)
 
 	_setup_page = SetupPage.new()
 	_viz_page = VisualizePage.new()
@@ -269,22 +457,16 @@ func _build_shell() -> void:
 		_page_host.add_child(pg)
 
 	_connect_pages()
-	_select_page(0)
 
-	# --- Bottom status strip ---
-	var foot := HBoxContainer.new()
-	foot.add_theme_constant_override("separation", 10)
-	_root_vb.add_child(foot)
 
+func _build_status_widgets() -> void:
 	_status_dot = ColorRect.new()
 	_status_dot.custom_minimum_size = Vector2(8, 8)
 	_status_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_status_dot.color = UiTheme.WARNING
-	foot.add_child(_status_dot)
 
 	_status_lbl = UiKit.caption_label("Starting analysis engine…")
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foot.add_child(_status_lbl)
 
 	_progress_bar = ProgressBar.new()
 	_progress_bar.custom_minimum_size = Vector2(180, 6)
@@ -293,7 +475,6 @@ func _build_shell() -> void:
 	_progress_bar.max_value = 1.0
 	_progress_bar.show_percentage = false
 	_progress_bar.visible = false
-	foot.add_child(_progress_bar)
 
 	_cancel_btn = Button.new()
 	_cancel_btn.text = "Cancel"
@@ -305,16 +486,16 @@ func _build_shell() -> void:
 		_set_status("Cancelling…", UiTheme.WARNING)
 		_backend.call_rpc("cancel_job", {})
 	)
-	foot.add_child(_cancel_btn)
 
 	_backend_lbl = UiKit.caption_label("Optical Flow · PySINDy · FieldForge UI")
-	foot.add_child(_backend_lbl)
 
 
 func _build_dialogs() -> void:
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = not OS.has_feature("android")
+	if _phone:
+		MobileUi.phone_file_dialog(_file_dialog)
 	_file_dialog.file_selected.connect(func(p: String) -> void:
 		if _file_cb.is_valid():
 			_file_cb.call(p)
@@ -342,7 +523,7 @@ func _build_dialogs() -> void:
 
 	_help_dialog = AcceptDialog.new()
 	_help_dialog.title = "About Drishti Vision"
-	_help_dialog.min_size = Vector2i(540, 440)
+	_help_dialog.min_size = Vector2i(340, 480) if _phone else Vector2i(540, 440)
 	var about_vb := VBoxContainer.new()
 	about_vb.add_theme_constant_override("separation", 10)
 	_help_dialog.add_child(about_vb)
@@ -351,7 +532,7 @@ func _build_dialogs() -> void:
 	about_rt.selection_enabled = true
 	about_rt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	about_rt.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	about_rt.custom_minimum_size = Vector2(500, 340)
+	about_rt.custom_minimum_size = Vector2(300, 420) if _phone else Vector2(500, 340)
 	about_rt.add_theme_font_override("normal_font", UiTheme.make_font(500))
 	about_rt.add_theme_font_override("bold_font", UiTheme.make_font(700))
 	about_rt.add_theme_font_size_override("normal_font_size", 13)
@@ -379,6 +560,9 @@ func _build_dialogs() -> void:
 
 	_error_dialog = AcceptDialog.new()
 	_error_dialog.title = "Notice"
+	_error_dialog.dialog_autowrap = true
+	if _phone:
+		_error_dialog.min_size = Vector2i(320, 0)
 	add_child(_error_dialog)
 
 
@@ -581,6 +765,8 @@ func _select_page(idx: int) -> void:
 	var pages := [_setup_page, _viz_page, _rel_page, _ml_page, _infer_page, _export_page]
 	for i in pages.size():
 		pages[i].visible = (i == _current_page)
+		if _phone:
+			continue
 		var b := _nav_btns[i]
 		b.set_pressed_no_signal(i == _current_page)
 		if i == _current_page:
@@ -601,6 +787,8 @@ func _select_page(idx: int) -> void:
 			b.remove_theme_color_override("font_color")
 			b.remove_theme_color_override("font_pressed_color")
 			b.remove_theme_color_override("font_hover_pressed_color")
+	if _phone:
+		MobileUi.nav_select(_phone_nav, PAGE_TO_TAB[_current_page])
 	if _current_page != 4 and _infer_page != null:
 		_infer_page.stop_playback()
 	if _current_page == 5:
@@ -608,6 +796,9 @@ func _select_page(idx: int) -> void:
 
 
 func _on_viewport_resized() -> void:
+	if _phone:
+		_apply_responsive()
+		return
 	var want_mobile := OS.has_feature("android") or OS.get_environment("TR_MOBILE") == "1" or get_viewport_rect().size.x < 860.0
 	if want_mobile != _is_mobile:
 		_is_mobile = want_mobile
@@ -615,6 +806,12 @@ func _on_viewport_resized() -> void:
 
 
 func _apply_responsive() -> void:
+	if _phone:
+		_layout_phone()
+		var narrow := not _phone_land
+		for pg in [_setup_page, _viz_page, _rel_page, _ml_page, _infer_page, _export_page]:
+			pg.set_mobile(narrow)
+		return
 	var pad := 6 if _is_mobile else 12
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		_outer_margin.add_theme_constant_override(side, pad)
@@ -822,7 +1019,10 @@ func _pick_file(mode: FileDialog.FileMode, filters: PackedStringArray, cb: Calla
 	_file_cb = cb
 	_file_dialog.file_mode = mode
 	_file_dialog.filters = filters
-	_file_dialog.popup_centered_ratio(0.65)
+	if _phone:
+		MobileUi.popup_file(_file_dialog, filters.size() > 0 and str(filters[0]).contains("mp4"))
+	else:
+		_file_dialog.popup_centered_ratio(0.65)
 
 
 func _pick_video() -> void:
@@ -1022,7 +1222,7 @@ func _show_error(msg: String) -> void:
 		push_error("[Drishti Vision] " + msg)
 		return
 	_error_dialog.dialog_text = msg
-	_error_dialog.popup_centered()
+	MobileUi.popup_fit(_error_dialog)
 
 
 # ------------------------------------------------------------------

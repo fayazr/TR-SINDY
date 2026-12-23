@@ -48,7 +48,8 @@ func _build_ui() -> void:
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 10)
 	card.add_child(cv)
-	var head := HBoxContainer.new()
+	var head := BoxContainer.new()
+	head.vertical = MobileUi.is_phone()
 	var t := UiKit.section_title("Uncertainty & out-of-distribution")
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(t)
@@ -128,6 +129,8 @@ func _build_ui() -> void:
 
 func set_mobile(is_mobile: bool) -> void:
 	_kpi_grid.columns = 2 if is_mobile else 4
+	_train_slider["box"].custom_minimum_size = Vector2(0, 0) if is_mobile else Vector2(320, 0)
+	_train_slider["box"].size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_mobile else Control.SIZE_FILL
 
 
 func set_flow_available(n_frames: int) -> void:

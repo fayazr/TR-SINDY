@@ -14,7 +14,7 @@ var _autosave_chk: CheckBox
 
 func _init() -> void:
 	title = "Settings"
-	min_size = Vector2i(480, 340)
+	min_size = Vector2i(340, 340) if MobileUi.is_phone() else Vector2i(480, 340)
 	get_ok_button().text = "Save Settings"
 	get_ok_button().theme_type_variation = "PrimaryButton"
 	add_cancel_button("Cancel")
@@ -64,7 +64,7 @@ func load_from_dict(d: Dictionary, backends: Array = []) -> void:
 	_recent_spin.value = int(d.get("recent_count", 10))
 	_ffmpeg_edit.text = str(d.get("ffmpeg_path", ""))
 	_autosave_chk.button_pressed = bool(d.get("auto_save", true))
-	popup_centered()
+	MobileUi.popup_fit(self)
 
 
 func _on_confirmed() -> void:

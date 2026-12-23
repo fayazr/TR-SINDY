@@ -2568,7 +2568,7 @@ class SindySession:
             elif kind == "animation":
                 settings = self.rpc_get_settings({})
                 ffmpeg_path = settings.get("ffmpeg_path") or None
-                export.export_animation(
+                anim_path = export.export_animation(
                     path,
                     u_mm,
                     v_mm,
@@ -2579,12 +2579,13 @@ class SindySession:
                     ffmpeg_path=ffmpeg_path,
                     progress_cb=_prog,
                 )
-                note = f"Exported MP4 animation to {path}"
+                note = f"Exported {'GIF' if anim_path.lower().endswith('.gif') else 'MP4'} animation to {anim_path}"
             else:
                 raise ValueError(f"Unknown export kind: {kind!r}")
 
-            self.history.log("export", {"kind": kind, "path": path}, notes=note)
-            return {"kind": kind, "path": path, "message": note}
+            out = anim_path if kind == "animation" else path
+            self.history.log("export", {"kind": kind, "path": out}, notes=note)
+            return {"kind": kind, "path": out, "message": note}
 
         return self._run_job("export", _work, as_async)
 

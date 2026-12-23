@@ -16,9 +16,9 @@ try:  # Prefer version from installed package metadata.
     try:
         __version__ = _pkg_version("tr-sindy")
     except PackageNotFoundError:
-        __version__ = "3.0.5"
+        __version__ = "3.0.6"
 except Exception:  # pragma: no cover - very old Python or no metadata
-    __version__ = "3.0.5"
+    __version__ = "3.0.6"
 
 from .app import main
 

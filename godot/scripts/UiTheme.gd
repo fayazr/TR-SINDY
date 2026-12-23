@@ -5,7 +5,7 @@ extends RefCounted
 
 const BG := Color("#EEF2F5")          # sky ground behind cards; inset fields
 const PANEL := Color("#FFFFFF")       # cards
-const ELEVATED := Color("#F3F5F7")    # inset surfaces inside cards (KPI tiles, chips)
+static var ELEVATED := Color("#F3F5F7")  # inset surfaces inside cards (KPI tiles, chips); a dark tint on glass
 const BORDER := Color("#E1E6EA")      # hairlines
 const ACCENT := Color("#0E1116")      # ink: primary actions, selection, active state
 const ACCENT_DIM := Color("#E7EBEF")  # selected row / pressed tint
@@ -19,6 +19,15 @@ const TEXT_3 := Color("#68717D")
 const SHADOW := Color(0.06, 0.09, 0.14, 0.07)
 
 # Monochrome first (ink, graphite), then muted colours only when a chart needs more series.
+## Phone shell: frosted glass cards over a lit ground (MobileUi.Backdrop). Desktop stays solid.
+static var glass_mode := false
+
+
+static func set_glass(on: bool) -> void:
+	glass_mode = on
+	ELEVATED = Color(0.06, 0.09, 0.14, 0.05) if on else Color("#F3F5F7")
+
+
 const SERIES := [Color("#0E1116"), Color("#8A949F"), Color("#2F6BD8"), Color("#D9480F"), Color("#0F8A6A")]
 
 
@@ -38,7 +47,15 @@ static func box(bg: Color, radius: int = 8, border: Color = Color(0, 0, 0, 0), b
 
 
 ## A floating white card: one soft offset shadow, no border (elevation declared once).
+## On the phone shell a white card becomes frosted glass.
 static func card(radius: int = 18, pad: int = 0, bg: Color = PANEL) -> StyleBoxFlat:
+	if glass_mode and bg == PANEL:
+		return MobileUi.glass(radius + 2, pad)
+	return solid_card(radius, pad, bg)
+
+
+## Always-opaque card (menus, dialogs, popups float over content and must stay legible).
+static func solid_card(radius: int = 18, pad: int = 0, bg: Color = PANEL) -> StyleBoxFlat:
 	var s := box(bg, radius, Color(0, 0, 0, 0), 0, pad)
 	s.content_margin_top = pad
 	s.content_margin_bottom = pad
@@ -202,7 +219,7 @@ static func build(scale: float = 1.0, touch: bool = false) -> Theme:
 	t.set_color("font_hover_pressed_color", "OptionButton", TEXT)
 	t.set_icon("arrow", "OptionButton", chevron_icon(int(12 * scale)))
 	t.set_constant("arrow_margin", "OptionButton", int(12 * scale))
-	var menu := card(14, 6)
+	var menu := solid_card(14, 6)
 	menu.content_margin_left = 6
 	menu.content_margin_right = 6
 	t.set_stylebox("panel", "PopupMenu", menu)
@@ -210,7 +227,7 @@ static func build(scale: float = 1.0, touch: bool = false) -> Theme:
 	t.set_color("font_color", "PopupMenu", TEXT)
 	t.set_color("font_hover_color", "PopupMenu", TEXT)
 	t.set_constant("v_separation", "PopupMenu", int(8 * scale))
-	t.set_stylebox("panel", "PopupPanel", card(14, 8))
+	t.set_stylebox("panel", "PopupPanel", solid_card(14, 8))
 
 	# Check boxes
 	t.set_color("font_color", "CheckBox", TEXT)
@@ -319,7 +336,7 @@ static func build(scale: float = 1.0, touch: bool = false) -> Theme:
 	# Dialogs: the content viewport is square, so the panel is square white and the rounded
 	# card (with its shadow) is the window border, expanded around content and title bar.
 	t.set_stylebox("panel", "AcceptDialog", box(PANEL, 0, none, 0, 18))
-	var wb := card(20, 0)
+	var wb := solid_card(20, 0)
 	wb.expand_margin_left = 14
 	wb.expand_margin_right = 14
 	wb.expand_margin_bottom = 14
@@ -334,16 +351,73 @@ static func build(scale: float = 1.0, touch: bool = false) -> Theme:
 	t.set_font("title_font", "Window", bold)
 
 	# Touch: taller hit areas (≈48 dp on a typical phone) and a larger slider knob.
+	# Sizes are in dp on the phone shell (MobileUi.apply_density): 48 dp targets, 15 dp body.
 	if touch:
-		for ty in ["Button", "PrimaryButton", "GhostButton", "OptionButton", "CheckBox"]:
+		t.default_font_size = int(15 * scale)
+		t.set_font_size("font_size", "Muted", int(14 * scale))
+		t.set_font_size("font_size", "Caption", int(13 * scale))
+		t.set_font_size("font_size", "SectionTitle", int(16 * scale))
+		t.set_font_size("font_size", "GroupTitle", int(14 * scale))
+		t.set_font_size("font_size", "TabContainer", int(14 * scale))
+		for ty in ["Button", "PrimaryButton", "GhostButton", "OptionButton", "CheckBox", "MenuButton"]:
 			for st in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
 				if t.has_stylebox(st, ty):
 					var sbt := t.get_stylebox(st, ty).duplicate() as StyleBoxFlat
-					sbt.content_margin_top = 12
-					sbt.content_margin_bottom = 12
+					sbt.content_margin_top = 14
+					sbt.content_margin_bottom = 14
+					if ty != "CheckBox":
+						sbt.set_corner_radius_all(24)
 					t.set_stylebox(st, ty, sbt)
-		t.set_icon("grabber", "HSlider", knob_icon(int(24 * scale), false))
-		t.set_icon("grabber_highlight", "HSlider", knob_icon(int(24 * scale), true))
+		# A finger leaves no hover: the hover look would stick to the last button tapped.
+		if OS.has_feature("android") or OS.has_feature("ios"):
+			for ty in ["Button", "PrimaryButton", "GhostButton", "OptionButton", "MenuButton"]:
+				if t.has_stylebox("normal", ty):
+					t.set_stylebox("hover", ty, t.get_stylebox("normal", ty))
+				if t.has_color("font_color", ty):
+					t.set_color("font_hover_color", ty, t.get_color("font_color", ty))
+				if t.has_stylebox("pressed", ty):
+					t.set_stylebox("hover_pressed", ty, t.get_stylebox("pressed", ty))
+				t.set_stylebox("focus", ty, StyleBoxEmpty.new())   # no ring left on the last tapped button
+		for st in ["normal", "focus", "read_only"]:
+			var le := t.get_stylebox(st, "LineEdit").duplicate() as StyleBoxFlat
+			le.content_margin_top = 13
+			le.content_margin_bottom = 13
+			t.set_stylebox(st, "LineEdit", le)
+		for st in ["tab_selected", "tab_unselected", "tab_hovered", "tab_focus"]:
+			var tb := t.get_stylebox(st, "TabContainer").duplicate() as StyleBoxFlat
+			tb.content_margin_top = 11
+			tb.content_margin_bottom = 11
+			tb.content_margin_left = 14
+			tb.content_margin_right = 14
+			t.set_stylebox(st, "TabContainer", tb)
+		t.set_icon("checked", "CheckBox", check_icon(true, int(22 * scale)))
+		t.set_icon("unchecked", "CheckBox", check_icon(false, int(22 * scale)))
+		t.set_icon("checked_disabled", "CheckBox", check_icon(true, int(22 * scale)))
+		t.set_icon("unchecked_disabled", "CheckBox", check_icon(false, int(22 * scale)))
+		t.set_icon("grabber", "HSlider", knob_icon(int(26 * scale), false))
+		t.set_icon("grabber_highlight", "HSlider", knob_icon(int(26 * scale), true))
+		var thick := box(BORDER, 3, Color(0, 0, 0, 0), 0, 0)
+		thick.content_margin_top = 3
+		thick.content_margin_bottom = 3
+		t.set_stylebox("slider", "HSlider", thick)
+		var thick_fill := box(ACCENT, 3, Color(0, 0, 0, 0), 0, 0)
+		thick_fill.content_margin_top = 3
+		thick_fill.content_margin_bottom = 3
+		t.set_stylebox("grabber_area", "HSlider", thick_fill)
+		t.set_stylebox("grabber_area_highlight", "HSlider", thick_fill)
+		# SpinBox: finger-sized step buttons
+		t.set_constant("buttons_width", "SpinBox", int(40 * scale))
+		t.set_constant("set_min_buttons_width_from_icons", "SpinBox", 0)
+		for st in ["", "_hover", "_pressed", "_disabled"]:
+			t.set_icon("up" + st, "SpinBox", step_icon(int(18 * scale), true, st == "_disabled"))
+			t.set_icon("down" + st, "SpinBox", step_icon(int(18 * scale), false, st == "_disabled"))
+		t.set_constant("v_separation", "PopupMenu", int(14 * scale))
+		t.set_font_size("font_size", "PopupMenu", int(16 * scale))
+		# Thin scrollbars would be hidden under a thumb; touch scrolls by drag anyway.
+		var vsb := box(Color(0, 0, 0, 0), 3, Color(0, 0, 0, 0), 0, 0)
+		vsb.content_margin_left = 2
+		vsb.content_margin_right = 2
+		t.set_stylebox("scroll", "VScrollBar", vsb)
 
 	# Tooltips: the ink value pill from the charts.
 	t.set_stylebox("panel", "TooltipPanel", box(ACCENT, 10, none, 0, 10))
@@ -371,6 +445,25 @@ static func chevron_icon(px: int) -> ImageTexture:
 			var al := clampf(px * 0.075 + 0.5 - d, 0.0, 1.0)
 			if al > 0.0:
 				img.set_pixel(x, y, Color(TEXT_2, al))
+	return ImageTexture.create_from_image(img)
+
+
+static func step_icon(px: int, up: bool, dim: bool) -> ImageTexture:
+	var img := Image.create(px, px, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var y0 := px * (0.62 if up else 0.38)
+	var y1 := px * (0.38 if up else 0.62)
+	var a := Vector2(px * 0.28, y0)
+	var m := Vector2(px * 0.5, y1)
+	var b := Vector2(px * 0.72, y0)
+	var col := TEXT_3 if dim else TEXT
+	for y in px:
+		for x in px:
+			var p := Vector2(x + 0.5, y + 0.5)
+			var d := minf(_seg_dist(p, a, m), _seg_dist(p, m, b))
+			var al := clampf(px * 0.07 + 0.5 - d, 0.0, 1.0)
+			if al > 0.0:
+				img.set_pixel(x, y, Color(col, al))
 	return ImageTexture.create_from_image(img)
 
 

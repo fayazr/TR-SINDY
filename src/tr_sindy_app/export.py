@@ -346,7 +346,12 @@ def export_animation(
     fps: int = 8,
     ffmpeg_path: Optional[str] = None,
     progress_cb=None,
-) -> None:
+) -> str:
+    """Write the quiver-overlay animation; returns the path actually written.
+
+    MP4 through FFmpeg when it is available; otherwise (Android has no FFmpeg binary)
+    an animated GIF beside the requested path.
+    """
     import matplotlib.animation as animation
 
     if ffmpeg_path:
@@ -392,5 +397,11 @@ def export_animation(
             progress_cb(fidx + 1, n, "animation")
 
     ani = animation.FuncAnimation(fig, animate, frames=n, interval=200)
-    ani.save(path, writer=FFMpegWriter(fps=fps))
+    out = path
+    if animation.writers.is_available("ffmpeg"):
+        ani.save(out, writer=FFMpegWriter(fps=fps))
+    else:
+        out = os.path.splitext(path)[0] + ".gif"
+        ani.save(out, writer=animation.PillowWriter(fps=fps))
     plt.close(fig)
+    return out

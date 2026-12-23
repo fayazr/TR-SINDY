@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${TR_VERSION:-3.0.5}"
+VERSION="${TR_VERSION:-3.0.6}"
 LINUX_DIR="$ROOT/build/linux"
 APPDIR="$ROOT/build/AppDir"
 OUT_APPIMAGE="$ROOT/build/DrishtiVision-${VERSION}-x86_64.AppImage"

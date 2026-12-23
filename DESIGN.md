@@ -32,3 +32,15 @@ Drishti Vision (formerly Turbulence Realm SINDy) adopts the **FieldForge dayligh
 - **Native Godot charts (`LineChart.gd`):** monochrome line series with horizontal hairlines only, no outer frame, and an ink value pill on hover — used for frame speed, SINDy RMSE/MAE per frame, spatial/temporal energy spectra, POD cumulative energy, and ML training loss.
 - **Field plots (`src/tr_sindy_app/bridge/plots.py`):** matplotlib rendered with matching daylight tokens (`#FFFFFF` background, `#0E1116` ink titles, `#E1E6EA` hairlines, Turbo/RdBu_r/inferno colormaps) and paired with the native 96-step `ColorLegend.gd` colorbar card.
 - **Adaptive layout:** side-by-side floating cards (12 px gutter) on desktop; two-row top bar and stacked full-width cards (6 px gutter, touch-sized controls) on Android and narrow viewports (`TR_MOBILE=1`).
+
+## Phone shell (Android, 3.0.6 / 4.1.4)
+
+Built for portrait phones first (reference device: Galaxy S26 Ultra, 1440x3120, about 3.5 px per dp), rotating to landscape for plots. Desktop is unchanged; this applies on Android, or with `TR_MOBILE=1` for previews (`TR_UI_SCALE`, `TR_INSETS="top,bottom"` simulate density and system bars).
+
+- **Units:** the window's content scale is the screen density (`MobileUi.apply_density`), so every size is in dp. Body text 15 dp, captions 13 dp, touch targets 48 dp, slider knob 26 dp, SpinBox step buttons 40 dp wide.
+- **Edge to edge:** the APK draws behind the status and gesture bars; the shell pads by the safe-area insets (`MobileUi.insets`).
+- **Material:** frosted glass. Cards are white at 62 % over a lit ground (pale sky `#EDF1F6` with soft fields of the site blue `#3A8DDE`, cyan and violet), with a 1 dp white edge and no shadow (a shadow would show through the glass). Inset tiles become a 5 % ink tint. Menus, dialogs and the More sheet stay opaque so text over content is always legible.
+- **Structure:** one glass top bar (brand, Open, the single primary action: Run / Track, then pipeline steps or the Video / Controls / Telemetry switch, then status), one page that scrolls as a single column (`MobileUi.phone_flow`; results lead and controls follow), and a bottom navigation bar of five destinations with drawn 2 dp icons and an ink pill for the active one. In landscape the bar becomes a left rail and pages return to side-by-side.
+- **More sheet:** secondary destinations (Drishti: Inference, Export, Settings, About; Gathi: Camera, Demo, Export data, About) as 52-60 dp rows over a scrim.
+- **Back:** closes the sheet, then a dialog, then the Gathi Controls/Telemetry view, then returns to the first page, then quits.
+- **Dialogs:** fitted to the phone width between the bars (`MobileUi.popup_fit`); the ROI dialog stacks its tools and coordinates in two columns.

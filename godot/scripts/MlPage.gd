@@ -78,6 +78,9 @@ func _build_ui() -> void:
 	lv.add_child(head)
 
 	_model_opt = OptionButton.new()
+	_model_opt.fit_to_longest_item = false
+	_model_opt.clip_text = true
+	_model_opt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_model_opt.item_selected.connect(_on_model_selected)
 	lv.add_child(UiKit.form_row("Model", _model_opt))
 
@@ -184,7 +187,10 @@ func _build_ui() -> void:
 func set_mobile(is_mobile: bool) -> void:
 	_layout.vertical = is_mobile
 	_left_card.custom_minimum_size = Vector2(0, 0) if is_mobile else Vector2(350, 0)
-	_kpi_grid.columns = 1 if is_mobile else 3
+	_kpi_grid.columns = 2 if is_mobile else 3
+	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
+	# Phone: results lead, the controls follow underneath.
+	_layout.move_child(_left_card, -1 if (is_mobile and MobileUi.is_phone()) else 0)
 
 
 func set_flow_available(ok: bool) -> void:

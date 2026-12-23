@@ -5,6 +5,24 @@ All notable changes to Turbulence Realm — SINDy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.6] - 2026-12-22 (Android)
+
+### Changed
+- **Phone interface.** The Android app now has its own phone layout, sized for
+  large phones such as the Galaxy S26 Ultra: everything is laid out in
+  density-independent units (text 15 dp, 48 dp touch targets) instead of raw
+  pixels, which made the desktop layout tiny on high-density screens. Frosted
+  glass cards over a soft lit background; a top bar with Open, Run, the
+  pipeline steps and status; a bottom navigation bar (Setup, Results,
+  Reliability, ML, More) that becomes a side rail in landscape; each page
+  scrolls as one column with results first. Inference, Export, Settings and
+  About are in the More sheet. Dialogs fit the screen; the ROI dialog stacks
+  its tools for portrait.
+- The app draws edge to edge and keeps clear of the status bar, camera cutout
+  and gesture bar. The system Back gesture closes sheets and dialogs, then
+  returns to Setup, then exits.
+- Desktop layout is unchanged.
+
 ## [3.0.5] - 2026-12-22 (Android)
 
 ### Fixed

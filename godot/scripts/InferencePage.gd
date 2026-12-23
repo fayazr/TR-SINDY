@@ -234,6 +234,9 @@ func set_mobile(is_mobile: bool) -> void:
 	_layout.vertical = is_mobile
 	_left_card.custom_minimum_size = Vector2(0, 0) if is_mobile else Vector2(340, 0)
 	_kpi_grid.columns = 2 if is_mobile else 4
+	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
+	# Phone: results lead, the controls follow underneath.
+	_layout.move_child(_left_card, -1 if (is_mobile and MobileUi.is_phone()) else 0)
 
 
 func set_flow_available(n_frames: int) -> void:

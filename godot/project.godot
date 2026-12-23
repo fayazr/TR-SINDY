@@ -6,7 +6,7 @@ config_version=5
 
 config/name="Drishti Vision"
 config/description="Video-based fluid-flow analysis with optical flow, SINDy sparse equation discovery, and ML surrogates."
-config/version="3.0.5"
+config/version="3.0.6"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.png"
@@ -18,7 +18,7 @@ boot_splash/show_image=false
 window/size/viewport_width=1600
 window/size/viewport_height=960
 window/stretch/mode="disabled"
-window/handheld/orientation=4
+window/handheld/orientation=6
 window/dpi/allow_hidpi=true
 
 [input_devices]

@@ -46,7 +46,8 @@ func _build_ui() -> void:
 	ev.add_theme_constant_override("separation", 12)
 	exp_card.add_child(ev)
 
-	var head := HBoxContainer.new()
+	var head := BoxContainer.new()
+	head.vertical = MobileUi.is_phone()
 	var t := UiKit.section_title("Export datasets, reports & animations")
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(t)
@@ -163,7 +164,7 @@ func _build_ui() -> void:
 
 
 func set_mobile(is_mobile: bool) -> void:
-	_grid.columns = 2 if is_mobile else 4
+	_grid.columns = (1 if MobileUi.is_phone() else 2) if is_mobile else 4
 	_bot_row.vertical = is_mobile
 
 

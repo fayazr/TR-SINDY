@@ -109,3 +109,22 @@ def test_streamed_error_metrics_match_exact():
     streamed = analysis.error_metrics_streamed(u, v, pred)
     for k, want in exact.items():
         assert streamed[k] == pytest.approx(want, rel=1e-6, abs=1e-9), k
+
+
+def test_animation_export_falls_back_to_gif_without_ffmpeg(tmp_path, monkeypatch):
+    """Android ships no FFmpeg binary: the animation export writes a GIF instead of failing."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.animation as animation
+    import numpy as np
+
+    from tr_sindy_app import export
+
+    monkeypatch.setattr(animation.writers, "is_available", lambda name: False)
+    u = np.random.default_rng(0).normal(size=(3, 20, 20)).astype(np.float32)
+    v = np.zeros_like(u)
+    frames = np.zeros((3, 20, 20), np.uint8)
+    out = export.export_animation(str(tmp_path / "anim.mp4"), u, v, frames, np.stack([u, v], -1), 0.001, fps=4)
+    assert out.endswith(".gif")
+    assert (tmp_path / "anim.gif").stat().st_size > 0

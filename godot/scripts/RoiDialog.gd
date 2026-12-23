@@ -52,8 +52,13 @@ func _init() -> void:
 	add_child(root)
 
 	# Tool mode bar: ROI Box | Calibration Line + reset buttons
-	var tool_row := HBoxContainer.new()
+	var phone := MobileUi.is_phone()
+	if phone:
+		min_size = Vector2i(340, 560)
+	var tool_row: Container = HFlowContainer.new() if phone else HBoxContainer.new()
 	tool_row.add_theme_constant_override("separation", 8)
+	tool_row.add_theme_constant_override("h_separation", 8)
+	tool_row.add_theme_constant_override("v_separation", 8)
 	root.add_child(tool_row)
 
 	var mode_track := PanelContainer.new()
@@ -96,10 +101,12 @@ func _init() -> void:
 	tool_row.add_child(clear_line_btn)
 
 	_hint_lbl = UiKit.muted_label("Drag on the frame to draw the blue Region of Interest (ROI) box.")
+	_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(_hint_lbl)
 
 	var frame_card := UiKit.make_inset(14, 6)
-	frame_card.custom_minimum_size = Vector2(720, 380)
+	frame_card.custom_minimum_size = Vector2(0, 300) if phone else Vector2(720, 380)
 	frame_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(frame_card)
 
@@ -125,7 +132,7 @@ func _init() -> void:
 
 	# Coordinate spinboxes
 	var coord_grid := GridContainer.new()
-	coord_grid.columns = 4
+	coord_grid.columns = 2 if phone else 4
 	coord_grid.add_theme_constant_override("h_separation", 10)
 	coord_grid.add_theme_constant_override("v_separation", 8)
 	root.add_child(coord_grid)
@@ -140,7 +147,8 @@ func _init() -> void:
 	coord_grid.add_child(UiKit.form_row("Y2", _y2_spin))
 
 	# Calibration inputs
-	var cal_row := HBoxContainer.new()
+	var cal_row := BoxContainer.new()
+	cal_row.vertical = phone
 	cal_row.add_theme_constant_override("separation", 12)
 	root.add_child(cal_row)
 	_px_spin = _mk_spin(1.0, 10000.0, 0.5, 100.0)
@@ -252,7 +260,7 @@ func open_for_video(png_path: String, w: int, h: int, roi: Array, c_px: float, c
 	_m_spin.value = maxf(c_m, 0.0001)
 	_update_scale_label()
 	_overlay.queue_redraw()
-	popup_centered()
+	MobileUi.popup_fit(self)
 
 
 func _update_scale_label() -> void:

@@ -380,6 +380,7 @@ func set_mobile(is_mobile: bool) -> void:
 	_chart_card.custom_minimum_size = Vector2(0, 240) if is_mobile else Vector2(280, 260)
 	_eq_card.custom_minimum_size = Vector2(0, 220) if is_mobile else Vector2(280, 260)
 	_kpi_grid.columns = 2 if is_mobile else 4
+	MobileUi.phone_flow(self, _layout, is_mobile and MobileUi.is_phone())
 
 
 func set_backends(backends: Array) -> void:
