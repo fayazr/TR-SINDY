@@ -5,6 +5,22 @@ All notable changes to Turbulence Realm — SINDy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.5] - 2026-12-22 (Android)
+
+### Fixed
+- **Android: stuck on the loading screen.** When the first connection attempt
+  failed because the embedded backend was still starting, every retry reused
+  the failed connection, which Godot refuses (ERR_ALREADY_IN_USE), so the app
+  never connected even once the backend was up. Each retry now uses a fresh
+  connection; attempts stuck "connecting" time out; a drop before the backend
+  answers is retried; and a backend that accepts but never answers is reported.
+- **Android uses Godot's OpenGL ES "Compatibility" renderer** instead of the
+  Vulkan "Mobile" renderer: a Vulkan driver that fails to present frames
+  stops the app's main loop, so it never even tried to connect (reproduced on
+  the Android emulator). Verified: fresh install reaches "Ready" in about 25 s.
+- The loading screen shows the seconds elapsed and explains that the first
+  launch unpacks the scientific libraries. The wait limit is now five minutes.
+
 ## [3.0.4] - 2026-12-22
 
 ### Fixed

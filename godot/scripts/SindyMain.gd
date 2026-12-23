@@ -104,6 +104,7 @@ func _ready() -> void:
 	_backend = Backend.new()
 	add_child(_backend)
 	_backend.backend_ready.connect(_on_backend_ready)
+	_backend.startup_progress.connect(_on_startup_progress)
 	_backend.backend_error.connect(_on_backend_error)
 	_backend.event_received.connect(_on_backend_event)
 	_backend.start()
@@ -682,6 +683,16 @@ func _on_backend_ready(info: Dictionary) -> void:
 	elif _demo_video != "" and not _demo_started:
 		_demo_started = true
 		_open_video_path(_demo_video, true)
+
+
+func _on_startup_progress(seconds: int) -> void:
+	if _splash == null or seconds < 3:
+		return
+	var frac := 0.25 + 0.65 * (1.0 - exp(-float(seconds) / 60.0))
+	var note := "Starting analysis engine · %d s" % seconds
+	if seconds >= 15:
+		note += "\nThe first launch unpacks the scientific libraries; this can take a few minutes"
+	_splash.step(frac, note)
 
 
 func _on_backend_error(msg: String) -> void:

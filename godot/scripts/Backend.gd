@@ -10,10 +10,14 @@ extends Node
 signal backend_ready(info: Dictionary)
 signal backend_error(message: String)
 signal event_received(event: Dictionary)
+## Android start-up: seconds spent waiting for the embedded backend.
+signal startup_progress(seconds: int)
 
 const DEFAULT_TCP_PORT := 18765
 const TCP_RETRY_S := 0.5
-const TCP_WAIT_S := 120.0
+const TCP_WAIT_S := 300.0
+const TCP_ATTEMPT_S := 3.0  # a single connect attempt stuck "connecting"
+const PING_WAIT_S := 60.0
 
 var is_connected_ok := false
 var server_info: Dictionary = {}
@@ -33,6 +37,12 @@ var _tcp_port := DEFAULT_TCP_PORT
 var _tcp_buf := ""
 var _tcp_retry_timer := 0.0
 var _tcp_retries := 0
+var _tcp_wait := 0.0       # total time spent waiting for the backend
+var _tcp_attempt := 0.0    # time in the current connect attempt
+var _tcp_polls := 0        # polls in the current connect attempt
+var _ping_wait := 0.0
+var _ready_ok := false
+var _last_progress := -1
 
 var _mutex := Mutex.new()
 var _inbox: Array[String] = []
@@ -192,9 +202,24 @@ func _start_tcp(tcp_env: String) -> void:
 	if OS.has_feature("android") and Engine.has_singleton("TRPython"):
 		Engine.get_singleton("TRPython").start_backend(_tcp_port)
 
-	_tcp = StreamPeerTCP.new()
 	_tcp_retries = 0
+	_tcp_wait = 0.0
+	_ready_ok = false
+	_tcp_connect()
+
+
+## A fresh peer for every attempt: Godot refuses connect_to_host on a peer
+## whose previous attempt failed (ERR_ALREADY_IN_USE), which made 3.0.3 and
+## the first 3.0.4 build retry forever without ever connecting.
+func _tcp_connect() -> void:
+	if _tcp != null:
+		_tcp.disconnect_from_host()
+	_tcp = StreamPeerTCP.new()
+	_tcp_attempt = 0.0
+	_tcp_polls = 0
 	_tcp_retry_timer = 0.0
+	is_connected_ok = false
+	_tcp_buf = ""
 	_tcp.connect_to_host(_tcp_host, _tcp_port)
 
 
@@ -206,6 +231,8 @@ func _send_ping() -> void:
 			return
 		server_info = result
 		is_connected_ok = true
+		_ready_ok = true
+		print("[Backend] ready after %.1f s" % _tcp_wait)
 		backend_ready.emit(result)
 	)
 
@@ -231,7 +258,14 @@ func _poll_tcp(delta: float) -> void:
 	if st == StreamPeerTCP.STATUS_CONNECTED:
 		if not is_connected_ok:
 			is_connected_ok = true
+			_ping_wait = 0.0
+			print("[Backend] connected to %s:%d after %.1f s (attempt %d)" % [_tcp_host, _tcp_port, _tcp_wait, _tcp_retries + 1])
 			_send_ping()
+		elif not _ready_ok:
+			_ping_wait += delta
+			if _ping_wait > PING_WAIT_S:
+				_fail("The analysis backend accepted the connection but did not answer within %d s." % int(PING_WAIT_S))
+				return
 		var avail := _tcp.get_available_bytes()
 		if avail > 0:
 			var got := _tcp.get_data(avail)
@@ -243,26 +277,46 @@ func _poll_tcp(delta: float) -> void:
 					_tcp_buf = _tcp_buf.substr(idx + 1)
 					if line != "":
 						_dispatch_line(line)
-	elif st == StreamPeerTCP.STATUS_ERROR or st == StreamPeerTCP.STATUS_NONE:
-		if not is_connected_ok:
-			_tcp_retry_timer += delta
-			if _tcp_retry_timer >= TCP_RETRY_S:
-				_tcp_retry_timer = 0.0
-				_tcp_retries += 1
-				# On Android the embedded Python starts inside the app: the first
-				# launch unpacks the libraries, so allow up to TCP_WAIT_S, but stop
-				# at once if the plugin reports that the backend crashed.
-				var crash := _android_backend_error()
-				if crash != "":
-					last_error = "The analysis backend failed to start: %s" % crash
-					backend_error.emit(last_error)
-					_tcp = null
-				elif float(_tcp_retries) * TCP_RETRY_S <= TCP_WAIT_S:
-					_tcp.connect_to_host(_tcp_host, _tcp_port)
-				else:
-					last_error = "Could not connect to analysis backend at %s:%d after %d s" % [_tcp_host, _tcp_port, int(TCP_WAIT_S)]
-					backend_error.emit(last_error)
-					_tcp = null
+		return
+	if _ready_ok:
+		return  # connection lost after start-up; requests will report errors
+	# Not ready yet: refused, failed, dropped before answering, or stuck connecting.
+	_tcp_wait += delta
+	_tcp_attempt += delta
+	_tcp_polls += 1
+	var secs := int(_tcp_wait)
+	if secs != _last_progress:
+		_last_progress = secs
+		startup_progress.emit(secs)
+	var crash := _android_backend_error()
+	if crash != "":
+		_fail("The analysis backend failed to start: %s" % crash)
+		return
+	if _tcp_wait > TCP_WAIT_S:
+		_fail("Could not connect to analysis backend at %s:%d after %d s" % [_tcp_host, _tcp_port, int(TCP_WAIT_S)])
+		return
+	if st == StreamPeerTCP.STATUS_CONNECTING:
+		# Judge by time and by polls: with slow frames one frame can exceed
+		# TCP_ATTEMPT_S, and the attempt needs polls to complete.
+		if _tcp_attempt < TCP_ATTEMPT_S or _tcp_polls < 5:
+			return
+	else:
+		_tcp_retry_timer += delta
+		if _tcp_retry_timer < TCP_RETRY_S:
+			return
+	_tcp_retries += 1
+	if _tcp_retries % 20 == 1:
+		print("[Backend] waiting for analysis backend: %.0f s, attempt %d" % [_tcp_wait, _tcp_retries])
+	_tcp_connect()
+
+
+func _fail(msg: String) -> void:
+	push_error("[Backend] " + msg)
+	last_error = msg
+	if _tcp != null:
+		_tcp.disconnect_from_host()
+	_tcp = null
+	backend_error.emit(msg)
 
 
 func _android_backend_error() -> String:
