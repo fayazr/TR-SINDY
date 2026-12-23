@@ -1,9 +1,9 @@
 {
-  "voice": "qwen3-designed-female-british (vo/female_voice/ref_a0.wav)",
-  "engine": "qwen",
+  "voice": "qwen3-tech-presenter-male (male_tech_42.wav)",
+  "engine": "qwen_tech_presenter",
   "tempo": 1.0,
-  "gap_line": 0.24,
-  "gap_scene": 0.55,
+  "gap_line": 0.22,
+  "gap_scene": 0.52,
   "scenes": [
     {
       "id": "intro",
