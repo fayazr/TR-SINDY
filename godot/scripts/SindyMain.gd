@@ -270,6 +270,9 @@ func _build_shell() -> void:
 	_run_all_btn.pressed.connect(_run_full_pipeline)
 	_top_row1.add_child(_run_all_btn)
 
+	if OS.get_name() != "Android":
+		_top_row1.add_child(preload("res://scripts/FlowEmblem.gd").new(Vector2(104, 26)))
+
 	_top_row2 = HBoxContainer.new()
 	_top_row2.add_theme_constant_override("separation", 8)
 	_top_row2.visible = false
