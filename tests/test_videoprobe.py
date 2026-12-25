@@ -128,3 +128,88 @@ def test_animation_export_falls_back_to_gif_without_ffmpeg(tmp_path, monkeypatch
     out = export.export_animation(str(tmp_path / "anim.mp4"), u, v, frames, np.stack([u, v], -1), 0.001, fps=4)
     assert out.endswith(".gif")
     assert (tmp_path / "anim.gif").stat().st_size > 0
+
+
+def test_android_video_capture_decodes_i420_without_green_bars(tmp_path, monkeypatch):
+    """AndroidVideoCapture converts tightly packed I420 frames accurately and handles rotation/seek."""
+    bgr_frames = [
+        np.full((48, 64, 3), (160, 160, 160), dtype=np.uint8),
+        np.full((48, 64, 3), (40, 80, 200), dtype=np.uint8),
+    ]
+    i420_frames = [cv2.cvtColor(f, cv2.COLOR_BGR2YUV_I420).tobytes() for f in bgr_frames]
+
+    class _FakeJavaDecoder:
+        def __init__(self):
+            self._open = False
+            self._idx = 0
+
+        def open(self, path):
+            self._open = True
+            return True
+
+        def isOpened(self):
+            return self._open
+
+        def getWidth(self):
+            return 64
+
+        def getHeight(self):
+            return 48
+
+        def getDecodedWidth(self):
+            return 64
+
+        def getDecodedHeight(self):
+            return 48
+
+        def getFps(self):
+            return 30.0
+
+        def getDurationUs(self):
+            return 66_667
+
+        def getRotation(self):
+            return 90
+
+        def getCurrentFrameIndex(self):
+            return self._idx
+
+        def readFrameI420(self):
+            if self._idx >= len(i420_frames):
+                return None
+            out = i420_frames[self._idx]
+            self._idx += 1
+            return out
+
+        def grabFrame(self):
+            if self._idx >= len(i420_frames):
+                return False
+            self._idx += 1
+            return True
+
+        def seekToFrame(self, idx):
+            self._idx = max(0, int(idx))
+            return True
+
+        def release(self):
+            self._open = False
+
+    monkeypatch.setenv("TR_ANDROID", "1")
+    monkeypatch.setattr(videoprobe, "_load_android_decoder_cls", lambda: _FakeJavaDecoder)
+
+    cap = videoprobe.open_capture(str(tmp_path / "sample.mp4"))
+    assert isinstance(cap, videoprobe.AndroidVideoCapture)
+    assert cap.isOpened()
+    # 90-degree rotation swaps width and height
+    assert (cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) == (48.0, 64.0)
+    ok, f0 = cap.read()
+    assert ok and f0.shape == (64, 48, 3)
+    # Top rows must be neutral gray (no green bar: G must not exceed R/B)
+    assert abs(int(f0[0, 0, 1]) - int(f0[0, 0, 0])) <= 2
+    assert abs(int(f0[0, 0, 1]) - int(f0[0, 0, 2])) <= 2
+    cap = videoprobe.seek(cap, str(tmp_path / "sample.mp4"), 1, seekable=False)
+    ok, f1 = cap.read()
+    assert ok and f1.shape == (64, 48, 3)
+    assert int(f1[10, 10, 2]) > 180  # red channel preserved
+    cap.release()
+    assert not cap.isOpened()

@@ -533,7 +533,7 @@ def process_video(
         total = int(_vp["frame_count"])
         fps = float(_vp["fps"])
 
-    cap = cv2.VideoCapture(video_file)
+    cap = videoprobe.open_capture(video_file)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video: {video_file}")
 

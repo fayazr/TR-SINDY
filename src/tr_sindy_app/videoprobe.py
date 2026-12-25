@@ -16,8 +16,11 @@ import struct
 from typing import Any, Optional
 
 import cv2
+import numpy as np
 
 DEFAULT_FPS = 30.0
+_ANDROID_DECODER_CLASS = "com.turbulencerealm.sindy.AndroidVideoDecoder"
+_MJPEG_API = getattr(cv2, "CAP_OPENCV_MJPEG", None)
 
 
 # ----------------------------------------------------------------------------
@@ -130,10 +133,159 @@ def container_info(path: str) -> Optional[dict[str, Any]]:
 
 
 # ----------------------------------------------------------------------------
+#  Android MediaCodec capture (avoids OpenCV 4.5 MediaNDK green-bar YUV bug)
+# ----------------------------------------------------------------------------
+def _load_android_decoder_cls():
+    if os.environ.get("TR_ANDROID") != "1":
+        return None
+    try:
+        from java import jclass  # type: ignore[import-not-found]
+
+        return jclass(_ANDROID_DECODER_CLASS)
+    except Exception:
+        return None
+
+
+class AndroidVideoCapture:
+    """cv2.VideoCapture-compatible wrapper around Java MediaExtractor + MediaCodec.
+
+    OpenCV 4.5's Android MediaNDK backend ignores MediaCodec stride, slice-height,
+    and crop-rect metadata, producing neon green bars (zero-padded YUV rows) and
+    shifted chroma planes on Android hardware decoders. Decoding via Android's
+    Image API (YUV_420_888) and converting tightly packed I420 to BGR avoids
+    this completely and adds proper rotation and seeking support.
+    """
+
+    def __init__(self, path: str, decoder_cls=None) -> None:
+        self._path = str(path)
+        self._decoder = None
+        self._opened = False
+        self._width = 0
+        self._height = 0
+        self._fps = 0.0
+        self._frame_count = 0
+        self._rotation = 0
+
+        cls = decoder_cls if decoder_cls is not None else _load_android_decoder_cls()
+        if cls is None:
+            return
+        try:
+            dec = cls()
+            if not dec.open(self._path):
+                dec.release()
+                return
+            self._decoder = dec
+            self._opened = True
+            self._width = int(dec.getWidth() or 0)
+            self._height = int(dec.getHeight() or 0)
+            self._fps = float(dec.getFps() or 0.0)
+            self._rotation = int(dec.getRotation() or 0) % 360
+
+            ci = container_info(self._path) or {}
+            if ci.get("frame_count", 0) > 0:
+                self._frame_count = int(ci["frame_count"])
+            if self._fps <= 0.0 and ci.get("fps", 0.0) > 0.0:
+                self._fps = float(ci["fps"])
+            if self._frame_count <= 0:
+                dur_us = int(dec.getDurationUs() or 0)
+                if dur_us > 0 and self._fps > 0.0:
+                    self._frame_count = max(1, int(round((dur_us / 1_000_000.0) * self._fps)))
+        except Exception:
+            self.release()
+
+    def isOpened(self) -> bool:
+        return bool(self._opened and self._decoder is not None and self._decoder.isOpened())
+
+    def read(self):
+        if not self.isOpened():
+            return False, None
+        raw = self._decoder.readFrameI420()
+        if raw is None:
+            return False, None
+        w = int(self._decoder.getDecodedWidth() or self._width)
+        h = int(self._decoder.getDecodedHeight() or self._height)
+        if w <= 0 or h <= 0:
+            return False, None
+        self._width = w
+        self._height = h
+        buf = bytes(raw)
+        expected = w * h * 3 // 2
+        if len(buf) < expected:
+            return False, None
+        yuv = np.frombuffer(buf, dtype=np.uint8, count=expected).reshape((h * 3 // 2, w))
+        bgr = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
+        if self._rotation == 90:
+            bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+        elif self._rotation == 180:
+            bgr = cv2.rotate(bgr, cv2.ROTATE_180)
+        elif self._rotation == 270:
+            bgr = cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        return True, bgr
+
+    def grab(self) -> bool:
+        if not self.isOpened():
+            return False
+        return bool(self._decoder.grabFrame())
+
+    def get(self, prop_id: int) -> float:
+        if not self.isOpened():
+            return 0.0
+        rotated = self._rotation in (90, 270)
+        if prop_id == cv2.CAP_PROP_FRAME_WIDTH:
+            return float(self._height if rotated else self._width)
+        if prop_id == cv2.CAP_PROP_FRAME_HEIGHT:
+            return float(self._width if rotated else self._height)
+        if prop_id == cv2.CAP_PROP_FPS:
+            return float(self._fps)
+        if prop_id == cv2.CAP_PROP_FRAME_COUNT:
+            return float(self._frame_count)
+        if prop_id == cv2.CAP_PROP_POS_FRAMES:
+            return float(self._decoder.getCurrentFrameIndex())
+        return 0.0
+
+    def set(self, prop_id: int, value: float) -> bool:
+        if not self.isOpened():
+            return False
+        if prop_id == cv2.CAP_PROP_POS_FRAMES:
+            return bool(self._decoder.seekToFrame(max(0, int(value))))
+        return False
+
+    def release(self) -> None:
+        self._opened = False
+        if self._decoder is not None:
+            try:
+                self._decoder.release()
+            except Exception:
+                pass
+            self._decoder = None
+
+    def __del__(self) -> None:
+        try:
+            self.release()
+        except Exception:
+            pass
+
+
+def open_capture(path: str):
+    """Open *path* for video reading, using Android MediaCodec on Android APKs."""
+    if os.environ.get("TR_ANDROID") == "1" and isinstance(path, str):
+        ac = AndroidVideoCapture(path)
+        if ac.isOpened():
+            return ac
+        ac.release()
+        if _MJPEG_API is not None:
+            alt = cv2.VideoCapture(path, _MJPEG_API)
+            if alt.isOpened():
+                return alt
+            alt.release()
+    return cv2.VideoCapture(path)
+
+
+# ----------------------------------------------------------------------------
 #  OpenCV helpers
 # ----------------------------------------------------------------------------
 def _count_frames(path: str) -> tuple[int, int, int]:
-    cap = cv2.VideoCapture(path)
+    cap = open_capture(path)
     n, w, h = 0, 0, 0
     try:
         while True:
@@ -150,6 +302,8 @@ def _count_frames(path: str) -> tuple[int, int, int]:
 
 def backend_limited(cap) -> bool:
     """True when the capture cannot report its length (and so cannot seek)."""
+    if isinstance(cap, AndroidVideoCapture):
+        return False
     try:
         return int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) <= 0
     except Exception:
@@ -164,7 +318,7 @@ def probe(path: str, cap=None) -> dict[str, Any]:
     """
     own = cap is None
     if own:
-        cap = cv2.VideoCapture(path)
+        cap = open_capture(path)
     try:
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
@@ -175,7 +329,7 @@ def probe(path: str, cap=None) -> dict[str, Any]:
             cap.release()
     if fps != fps or fps > 1e6:  # NaN or nonsense
         fps = 0.0
-    limited = n <= 0
+    limited = (n <= 0) and not isinstance(cap, AndroidVideoCapture)
     if w <= 0 or h <= 0 or fps <= 0 or n <= 0:
         ci = container_info(path) or {}
         w = w if w > 0 else int(ci.get("width", 0))
@@ -207,11 +361,11 @@ def seek(cap, path: str, index: int, seekable: bool = True):
     seek and the file had to be reopened).
     """
     index = max(0, int(index))
-    if seekable:
+    if seekable or isinstance(cap, AndroidVideoCapture):
         cap.set(cv2.CAP_PROP_POS_FRAMES, index)
         return cap
     cap.release()
-    cap = cv2.VideoCapture(path)
+    cap = open_capture(path)
     for _ in range(index):
         if not cap.grab():
             break

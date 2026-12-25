@@ -425,7 +425,7 @@ class SindySession:
         path = str(params.get("path", "")).strip()
         if not path or not os.path.exists(path):
             raise FileNotFoundError(f"Video file not found: {path!r}")
-        cap = cv2.VideoCapture(path)
+        cap = videoprobe.open_capture(path)
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video: {path}")
         vp = videoprobe.probe(path, cap)
@@ -486,7 +486,7 @@ class SindySession:
 
         preview_png = ""
         if self.video_file and self.roi_box:
-            cap = cv2.VideoCapture(self.video_file)
+            cap = videoprobe.open_capture(self.video_file)
             ret, frame = cap.read()
             cap.release()
             if ret and frame is not None:
@@ -2914,7 +2914,7 @@ class SindySession:
             self.of_result = None
 
         if self.video_file and os.path.exists(self.video_file):
-            cap = cv2.VideoCapture(self.video_file)
+            cap = videoprobe.open_capture(self.video_file)
             if cap.isOpened():
                 vp = videoprobe.probe(self.video_file, cap)
                 width, height = vp["width"], vp["height"]
